@@ -66,7 +66,7 @@ jobs:
           Write-Host 'Syntaxe et migration avec espaces et CRLF OK. Aucun installateur execute.'
           $prior=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.8-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
           $previousBackground=Extract-Block $prior '$background=@'''
-          $code='$form.Text = "Lapinou V3.8"'+[char]10+'# LAPINOU V3.8'+[char]10+'# Version Lapinou : 3.8'+[char]10+$previousBackground+[char]10+$activation
+          $code='$form.Text = "Lapinou V3.8"'+[char]10+'# LAPINOU V3.8'+[char]10+'# Version Lapinou : 3.8'+[char]10+$previousBackground+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
           $start=$new.IndexOf("    if("+'$previous -ne ')
           $finish=$new.IndexOf(([string][char]10+'    # Preserve'),$start)
           if($start -lt 0 -or $finish -le $start){throw 'Migration V3.9 absente'}
