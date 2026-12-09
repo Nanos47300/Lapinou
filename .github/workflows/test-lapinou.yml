@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -75,3 +75,26 @@ jobs:
           if($code -notmatch 'Lapinou V4\.0' -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1 -or $code.Contains('# LapinouBackgroundUpdates39')){throw 'Migration V3.9 incorrecte'}
           Assert-Syntax $code 'Migration V3.9 vers V4.0 sans duplication'
           if(!$updater.Contains('update-silent.flag') -or !$background.Contains('update-silent.flag') -or !$updater.Contains('$cacheHash')){throw 'Mode silencieux ou cache absent'}
+          $newAi=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.1-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newAi 'Installateur V4.1'
+          $ollamaBlock=Extract-Block $newAi '$ollamaBlock=@'''
+          $newUpdater=Extract-Block $newAi '$updaterCode=@'''
+          Assert-Syntax $ollamaBlock 'Assistant Ollama'
+          Assert-Syntax $newUpdater 'Centre de mises a jour V4.1'
+          function Replace-One([string]$s,[string]$old,[string]$new){
+              $i=$s.IndexOf($old,[StringComparison]::Ordinal)
+              if($i -lt 0 -or $s.IndexOf($old,$i+$old.Length,[StringComparison]::Ordinal) -ge 0){throw 'Ancre non unique'}
+              return $s.Substring(0,$i)+$new+$s.Substring($i+$old.Length)
+          }
+          $code='$form.Text = "Lapinou V4.0"'+[char]10+'# LAPINOU V4.0'+[char]10+'# Version Lapinou : 4.0'+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$newAi.IndexOf("    if("+'$previous -ne ')
+          $finish=$newAi.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.0'
+          . ([scriptblock]::Create($newAi.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.1' -or [regex]::Matches($code,'# LapinouOllama41').Count -ne 1 -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.1 incorrecte'}
+          Assert-Syntax $code 'Migration V4.0 vers V4.1'
+          $previous='4.1'
+          . ([scriptblock]::Create($newAi.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama41').Count -ne 1){throw 'Assistant duplique'}
+          Assert-Syntax $code 'Reparation V4.1 sans duplication'
+          if(!$ollamaBlock.Contains('http://127.0.0.1:11434') -or !$ollamaBlock.Contains('/api/tags') -or !$ollamaBlock.Contains('/api/chat') -or !$ollamaBlock.Contains('AllowAutoRedirect=$false')){throw 'API locale incomplete'}
