@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7]
+    branches: [lapinou-v3.7, lapinou-v3.7.1]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -34,19 +34,33 @@ jobs:
               return ($lines[($begin+1)..($end-1)] -join [char]10)
           }
           $old=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.6-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
-          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.7-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
-          Assert-Syntax $new 'Installateur V3.7'
+          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.7.1-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $new 'Installateur V3.7.1'
           $updater=Extract-Block $new '$updaterCode=@'''
           $background=Extract-Block $new '$background=@'''
           $oldBackground=Extract-Block $old '$background=@'''
           Assert-Syntax $updater 'Centre de mises a jour'
           Assert-Syntax $background 'Verification en arriere-plan'
-          $fixture=$oldBackground+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
-          $pattern='(?ms)^# LapinouBackgroundUpdates35\n.*?^\$script:lapinouUpdateTimer\.Start\(\)\n(?=\$activationTimer=New-Object Windows.Forms.Timer)'
-          $matchesOld=[regex]::Matches($fixture,$pattern)
-          if($matchesOld.Count -ne 1){throw 'Migration V3.6 non reconnue'}
-          $m=$matchesOld[0]
-          $migrated=$fixture.Substring(0,$m.Index)+$background+[char]10+$fixture.Substring($m.Index+$m.Length)
-          if($migrated.Contains('LapinouBackgroundUpdates35') -or !$migrated.Contains('LapinouBackgroundUpdates37')){throw 'Migration incorrecte'}
-          Assert-Syntax $migrated 'Migration du bloc existant'
-          Write-Host 'Syntaxe et migration statique OK. Aucun installateur execute.'
+          # Execute the actual migration code taken from the installer, not a duplicated regex.
+          $begin=$new.IndexOf("        "+'$startMarker=')
+          $end=$new.IndexOf(([string][char]10+'    }'+[char]10+[char]10+'    # Preserve'),$begin)
+          if($begin -lt 0 -or $end -le $begin){throw 'Code de migration absent'}
+          $migrate=[scriptblock]::Create($new.Substring($begin,$end-$begin))
+          $activation='$activationTimer=New-Object Windows.Forms.Timer'
+          $prefix='$form=New-Object Windows.Forms.Form'
+          $suffix='$activationTimer.Start()'
+          $fixtures=@(
+              ($prefix+[char]10+$oldBackground+[char]10+$activation+[char]10+$suffix),
+              ($prefix+[char]10+'    '+$oldBackground+[char]10+[char]10+'    '+$activation+[char]10+$suffix),
+              ($prefix+[char]10+$oldBackground.Replace('$script:lapinouUpdateTimer.Start()','    $script:lapinouUpdateTimer.Start()  ')+[char]10+[char]9+[char]10+$activation+[char]10+$suffix),
+              (($prefix+[char]10+'    '+$oldBackground+[char]10+[char]10+$activation+[char]10+$suffix).Replace([string][char]10,([string][char]13+[char]10)))
+          )
+          foreach($fixture in $fixtures){
+              $code=$fixture.Replace(([string][char]13+[char]10),[string][char]10)
+              . $migrate
+              if($code.Contains('LapinouBackgroundUpdates35') -or !$code.Contains('LapinouBackgroundUpdates37')){throw 'Migration incorrecte'}
+              if(!$code.StartsWith($prefix) -or !$code.EndsWith($suffix)){throw 'Code adjacent modifie'}
+              if([regex]::Matches($code,'# LapinouBackgroundUpdates37').Count -ne 1){throw 'Bloc duplique'}
+              Assert-Syntax $code 'Migration du bloc existant'
+          }
+          Write-Host 'Syntaxe et migration avec espaces et CRLF OK. Aucun installateur execute.'
