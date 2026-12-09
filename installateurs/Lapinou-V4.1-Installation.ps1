@@ -626,6 +626,8 @@ function Show-LapinouAi {
     $cancel.SetBounds(14,584,220,34);$cancel.Text='Annuler la demande';$cancel.Enabled=$false;$win.Controls.Add($cancel)
     $closeAi=New-Object Windows.Forms.Button
     $closeAi.SetBounds(466,584,220,34);$closeAi.Text='Fermer';$win.Controls.Add($closeAi)
+    $workerSource=$script:lapinouAiWorkerSource
+    $owner=$script:lapinouAiOwner
     $state=@{Worker=$null;Async=$null;Action='';Timer=(New-Object Windows.Forms.Timer)}
     $state.Timer.Interval=250
     $startWork={
@@ -635,7 +637,7 @@ function Show-LapinouAi {
             if($action -eq 'chat' -and (!$models.SelectedItem -or [string]::IsNullOrWhiteSpace($inputBox.Text))){$status.Text='Choisir un modele et saisir une question.';return}
             $state.Action=$action
             $state.Worker=[PowerShell]::Create()
-            $null=$state.Worker.AddScript($script:lapinouAiWorkerSource).AddArgument($action).AddArgument([string]$models.SelectedItem).AddArgument($inputBox.Text)
+            $null=$state.Worker.AddScript($workerSource).AddArgument($action).AddArgument([string]$models.SelectedItem).AddArgument($inputBox.Text)
             $state.Async=$state.Worker.BeginInvoke()
             $status.Text=if($action -eq 'tags'){'Recherche des modeles locaux...'}else{'Analyse Ollama en cours...'}
             $send.Enabled=$false;$reload.Enabled=$false;$cancel.Enabled=$true
@@ -669,9 +671,16 @@ function Show-LapinouAi {
     $reload.Add_Click({& $startWork 'tags'}.GetNewClosure())
     $send.Add_Click({& $startWork 'chat'}.GetNewClosure())
     $diag.Add_Click({
-        $source=@(Get-LapinouAiControls $script:lapinouAiOwner|Where-Object {$_ -is [Windows.Forms.TextBoxBase] -and $_.Text -match 'DIAGNOSTIC LAPINOU'}|Select-Object -First 1)
-        if(!$source.Count){$status.Text='Diagnostic non trouve. Coller le texte manuellement.';return}
-        $text=[string]$source[0].Text
+        $queue=New-Object 'System.Collections.Generic.Queue[System.Windows.Forms.Control]'
+        $queue.Enqueue($owner)
+        $source=$null
+        while($queue.Count -gt 0){
+            $c=$queue.Dequeue()
+            if($c -is [Windows.Forms.TextBoxBase] -and $c.Text -match 'DIAGNOSTIC LAPINOU'){$source=$c;break}
+            foreach($child in $c.Controls){$queue.Enqueue($child)}
+        }
+        if(!$source){$status.Text='Diagnostic non trouve. Coller le texte manuellement.';return}
+        $text=[string]$source.Text
         if($text.Length -gt 9000){$text=$text.Substring($text.Length-9000)}
         $inputBox.Text="Analyse ce diagnostic et propose des corrections : "+[char]10+$text
         $status.Text='Diagnostic importe. Relire puis envoyer.'
