@@ -1,0 +1,52 @@
+name: Tester Lapinou Windows
+on:
+  push:
+    branches: [lapinou-v3.7]
+  pull_request:
+    paths:
+      - 'installateurs/**'
+      - '.github/workflows/test-lapinou.yml'
+permissions:
+  contents: read
+jobs:
+  syntaxe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Syntaxe PowerShell 5.1 et migration
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          function Assert-Syntax([string]$source,[string]$label) {
+              $tokens=$null;$errors=$null
+              $null=[System.Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
+              if($errors.Count){throw ($label+': '+(($errors|ForEach-Object Message)-join '; '))}
+              Write-Host ('OK '+$label)
+          }
+          function Extract-Block([string]$source,[string]$marker) {
+              $lines=$source.Split([char]10)
+              $begin=-1
+              for($i=0;$i -lt $lines.Count;$i++){if($lines[$i].Trim() -eq $marker){$begin=$i;break}}
+              if($begin -lt 0){throw ('Bloc absent : '+$marker)}
+              $end=-1
+              for($i=$begin+1;$i -lt $lines.Count;$i++){if($lines[$i].Trim() -eq "'@"){$end=$i;break}}
+              if($end -le $begin){throw 'Fin de bloc absente'}
+              return ($lines[($begin+1)..($end-1)] -join [char]10)
+          }
+          $old=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.6-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.7-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $new 'Installateur V3.7'
+          $updater=Extract-Block $new '$updaterCode=@'''
+          $background=Extract-Block $new '$background=@'''
+          $oldBackground=Extract-Block $old '$background=@'''
+          Assert-Syntax $updater 'Centre de mises a jour'
+          Assert-Syntax $background 'Verification en arriere-plan'
+          $fixture=$oldBackground+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $pattern='(?ms)^# LapinouBackgroundUpdates35\n.*?^\$script:lapinouUpdateTimer\.Start\(\)\n(?=\$activationTimer=New-Object Windows.Forms.Timer)'
+          $matchesOld=[regex]::Matches($fixture,$pattern)
+          if($matchesOld.Count -ne 1){throw 'Migration V3.6 non reconnue'}
+          $m=$matchesOld[0]
+          $migrated=$fixture.Substring(0,$m.Index)+$background+[char]10+$fixture.Substring($m.Index+$m.Length)
+          if($migrated.Contains('LapinouBackgroundUpdates35') -or !$migrated.Contains('LapinouBackgroundUpdates37')){throw 'Migration incorrecte'}
+          Assert-Syntax $migrated 'Migration du bloc existant'
+          Write-Host 'Syntaxe et migration statique OK. Aucun installateur execute.'
