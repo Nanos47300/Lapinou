@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -34,8 +34,8 @@ jobs:
               return ($lines[($begin+1)..($end-1)] -join [char]10)
           }
           $old=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.6-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
-          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.7.1-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
-          Assert-Syntax $new 'Installateur V3.7.1'
+          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.8-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $new 'Installateur V3.8'
           $updater=Extract-Block $new '$updaterCode=@'''
           $background=Extract-Block $new '$background=@'''
           $oldBackground=Extract-Block $old '$background=@'''
@@ -64,3 +64,13 @@ jobs:
               Assert-Syntax $code 'Migration du bloc existant'
           }
           Write-Host 'Syntaxe et migration avec espaces et CRLF OK. Aucun installateur execute.'
+          $prior=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.7.1-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          $previousBackground=Extract-Block $prior '$background=@'''
+          $code='$form.Text = "Lapinou V3.7.1"'+[char]10+'# LAPINOU V3.7.1'+[char]10+'# Version Lapinou : 3.7.1'+[char]10+$previousBackground+[char]10+$activation
+          $start=$new.IndexOf("    if("+'$previous -ne ')
+          $finish=$new.IndexOf(([string][char]10+'    # Preserve'),$start)
+          if($start -lt 0 -or $finish -le $start){throw 'Migration V3.8 absente'}
+          $previous='3.7.1'
+          . ([scriptblock]::Create($new.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V3\.8' -or [regex]::Matches($code,'# LapinouBackgroundUpdates37').Count -ne 1){throw 'Migration V3.7.1 incorrecte'}
+          Assert-Syntax $code 'Migration V3.7.1 vers V3.8 sans duplication'
