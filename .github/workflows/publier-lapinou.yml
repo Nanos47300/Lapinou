@@ -1,0 +1,42 @@
+name: Publier Lapinou
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'installateurs/Lapinou-V*-Installation.ps1'
+      - '.github/workflows/publier-lapinou.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publication-lapinou
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Publier le dernier installateur
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file=$(find installateurs -maxdepth 1 -type f -name 'Lapinou-V*-Installation.ps1' | sort -V | tail -n 1)
+          test -n "$file"
+          name=$(basename "$file")
+          if [[ ! "$name" =~ ^Lapinou-V([0-9]+([.][0-9]+)*)-Installation[.]ps1$ ]]; then
+            echo "Nom de version invalide" >&2
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag deja presente. Aucun remplacement."
+            exit 0
+          fi
+          gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lapinou V$version" --notes "Installateur Lapinou V$version. Sauvegarder la version precedente et utiliser le centre de mises a jour."
