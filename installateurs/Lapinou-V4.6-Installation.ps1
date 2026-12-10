@@ -582,7 +582,7 @@ function Write-LapinouMemory([string]$path,$entries){
     $tmp=$path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     try{
         [IO.File]::WriteAllText($tmp,(ConvertTo-Json -InputObject $items -Depth 5),[Text.UTF8Encoding]::new($false))
-        if(Test-Path -LiteralPath $path){[IO.File]::Replace($tmp,$path,$null)}else{[IO.File]::Move($tmp,$path)}
+        if(Test-Path -LiteralPath $path){[IO.File]::Replace($tmp,$path,($tmp+'.bak'));Remove-Item -LiteralPath ($tmp+'.bak') -Force -ErrorAction SilentlyContinue}else{[IO.File]::Move($tmp,$path)}
     }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}}
 }
 function Add-LapinouMemory([string]$path,[string]$context,[string]$key,[string]$issue,[string]$answer,[string]$model){
