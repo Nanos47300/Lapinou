@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -342,3 +342,39 @@ jobs:
           . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
           if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration CRLF dupliquee'}
           Write-Host 'OK migration avec source CRLF et interface LF, comme sur le PC'
+          $repairRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5.2-Installation.ps1')).Replace($crlf,$lf).Replace($lf,$crlf)
+          Assert-Syntax $repairRaw 'Installateur V4.5.2 CRLF'
+          $code+=$lf+('$projectsButton.Add_Click({'+$lf+'    $manager = "$env:LOCALAPPDATA\Lapinou\Lapinou-Projets.ps1"'+$lf+'    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (''-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "{0}"'' -f $manager)'+$lf+'})')
+          $start=$repairRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$repairRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.5.1'
+          . ([scriptblock]::Create($repairRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5\.2' -or [regex]::Matches($code,'# LapinouProjectsLaunch452').Count -ne 1 -or !$code.Contains('$contextButton.SetBounds(20,43,285,26)')){throw 'Migration V4.5.2 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF V4.5.1 vers V4.5.2'
+          $previous='4.5.2'
+          . ([scriptblock]::Create($repairRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouProjectsLaunch452').Count -ne 1 -or [regex]::Matches($code,'# LapinouHeader452').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+          $handler=$ast.Find({param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Expression.Extent.Text -eq '$projectsButton' -and $n.Member.Extent.Text -eq 'Add_Click'},$true)
+          if(!$handler -or $handler.Extent.Text.Contains('-WindowStyle Hidden') -or !$handler.Extent.Text.Contains('-WindowStyle Normal') -or !$handler.Extent.Text.Contains('projects-launch.log')){throw 'Lancement visible ou journal absent'}
+          # Execute the actual click handler against a disposable simulated project manager.
+          $oldLocalAppData=$env:LOCALAPPDATA
+          $testRoot=Join-Path $env:TEMP ('lapinou-launch-'+[guid]::NewGuid())
+          try{
+              $env:LOCALAPPDATA=$testRoot
+              $testBase=Join-Path $testRoot 'Lapinou'
+              $null=New-Item -ItemType Directory -Path $testBase -Force
+              $stub=Join-Path $testBase 'Lapinou-Projets.ps1'
+              [IO.File]::WriteAllText($stub,'[IO.File]::WriteAllText((Join-Path $PSScriptRoot "launch-ok.txt"),"OK")')
+              $handlerText=$handler.Arguments[0].ScriptBlock.Extent.Text
+              & ([scriptblock]::Create($handlerText.Substring(1,$handlerText.Length-2)))
+              $launchLog=Join-Path $testBase 'projects-launch.log'
+              $deadline=(Get-Date).AddSeconds(25)
+              do{
+                  Start-Sleep -Milliseconds 250
+                  $completed=(Test-Path -LiteralPath $launchLog) -and ([IO.File]::ReadAllText($launchLog) -match 'Gestionnaire ferme')
+              }until($completed -or (Get-Date) -ge $deadline)
+              if(!$completed -or !(Test-Path -LiteralPath (Join-Path $testBase 'launch-ok.txt'))){throw 'Le gestionnaire simule ne demarre pas'}
+          }finally{$env:LOCALAPPDATA=$oldLocalAppData;Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK lancement du gestionnaire simule et journal'
