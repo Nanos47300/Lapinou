@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -157,3 +157,36 @@ jobs:
           $changed=Format-LapinouContext $twice 'Android' 'joignable'
           if($changed -notmatch 'ATTENTE : USB' -or $changed -match 'NORMAL : USB'){throw 'Changement de contexte incorrect'}
           Write-Host 'OK contextes Web et Android, historique et diagnostic sans doublon'
+          $newCadence=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.4-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newCadence 'Installateur V4.4'
+          $cadenceBlock=Extract-Block $newCadence '$ollamaBlock=@'''
+          Assert-Syntax $cadenceBlock 'Assistant et cadence V4.4'
+          Assert-Syntax (Extract-Block $newCadence '$updaterCode=@''') 'Centre de mises a jour V4.4'
+          $code+=[char]10+('$timer.Interval = 5000'+[char]10+'$timer.Add_Tick({ Refresh-Status })'+[char]10+'$flutterTimer.Interval = 5000'+[char]10+'$flutterTimer.Add_Tick({ Reload-Flutter })'+[char]10+'if(((Get-Date) - $script:gitLastCheck).TotalSeconds -lt 30){return $script:gitSummary}')
+          $start=$newCadence.IndexOf("    if("+'$previous -ne ')
+          $finish=$newCadence.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.3'
+          . ([scriptblock]::Create($newCadence.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.4' -or [regex]::Matches($code,'# LapinouOllama44').Count -ne 1 -or $code.Contains('# LapinouOllama43')){throw 'Migration V4.4 incorrecte'}
+          if(!$code.Contains('$timer.Interval = 60000') -or !$code.Contains('$flutterTimer.Interval = 5000') -or !$code.Contains('TotalSeconds -lt 300')){throw 'Cadence historique incorrecte'}
+          Assert-Syntax $code 'Migration V4.3 vers V4.4'
+          $previous='4.4'
+          . ([scriptblock]::Create($newCadence.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouCadenceStatus44').Count -ne 1 -or [regex]::Matches($code,'# LapinouCadenceGit44').Count -ne 1){throw 'Cadence dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($cadenceBlock,[ref]$tokens,[ref]$errors)
+          $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LapinouCadence'},$true)
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $tmp=Join-Path $env:TEMP ('cadence-'+[guid]::NewGuid()+'.json')
+          try{
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 60 -or $cad.Ollama -ne 60){throw 'Valeurs par defaut incorrectes'}
+              [IO.File]::WriteAllText($tmp,'{"Diagnostic":120,"Ollama":90}')
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 120 -or $cad.Ollama -ne 90){throw 'Preferences ignorees'}
+              [IO.File]::WriteAllText($tmp,'{"Diagnostic":5,"Ollama":1000}')
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 60 -or $cad.Ollama -ne 60){throw 'Limites non appliquees'}
+          }finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
+          if(!$cadenceBlock.Contains('AddMinutes(15)') -or !$code.Contains('AddMinutes(5)')){throw 'Cadences de securite modifiees'}
+          Write-Host 'OK cadence, migration et preservation du hot reload'
