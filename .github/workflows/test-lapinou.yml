@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -320,3 +320,25 @@ jobs:
               if($script:changes45 -ne 2 -or $script:status.Text -notmatch 'ERREUR' -or !(Test-Path -LiteralPath $script:lapinouDiagnosticLog)){throw 'Changement reel ou journal absent'}
           }finally{$script:status.Dispose();Remove-Item -LiteralPath $script:lapinouDiagnosticLog -Force -ErrorAction SilentlyContinue}
           Write-Host 'OK rendu unique, comparaison stable et historique'
+          # Test the distributed CRLF installer without normalizing its source.
+          $patchRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5.1-Installation.ps1'))
+          $patchRaw=$patchRaw.Replace(([string][char]13+[char]10),[string][char]10).Replace([string][char]10,([string][char]13+[char]10))
+          Assert-Syntax $patchRaw 'Installateur V4.5.1 CRLF'
+          $tokens=$null;$errors=$null
+          $patchAst=[System.Management.Automation.Language.Parser]::ParseInput($patchRaw,[ref]$tokens,[ref]$errors)
+          $replaceFn=$patchAst.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Replace-One'},$false)
+          if(!$replaceFn){throw 'Fonction de migration absente'}
+          . ([scriptblock]::Create($replaceFn.Extent.Text))
+          $lf=[string][char]10;$crlf=[string][char]13+[char]10
+          if((Replace-One ('a'+$lf+'b') ('a'+$crlf+'b') ('c'+$crlf+'d')) -cne ('c'+$lf+'d')){throw 'CRLF des ancres non corrige'}
+          $code='$form.Text = "Lapinou V4.4"'+$lf+'# LAPINOU V4.4'+$lf+$legacy+$lf+$cadenceBlock+$lf+$background+$lf+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$patchRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$patchRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.4'
+          . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5\.1' -or $code.Contains('$status.Lines =') -or !$code.Contains('$script:lapinouDiagnosticTimer = $timer')){throw 'Migration CRLF V4.4 vers V4.5.1 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF reelle V4.4 vers V4.5.1'
+          $previous='4.5.1'
+          . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration CRLF dupliquee'}
+          Write-Host 'OK migration avec source CRLF et interface LF, comme sur le PC'
