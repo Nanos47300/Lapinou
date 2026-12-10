@@ -1090,7 +1090,7 @@ $projectsButton.Add_Click({
             $manager=Join-Path $base 'Lapinou-Projets.ps1'
             $launchLog=Join-Path $base 'projects-launch.log'
             try{
-                [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+                try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{}
                 $OutputEncoding=[Text.UTF8Encoding]::new($false)
                 Add-Content -LiteralPath $launchLog -Encoding UTF8 -Value ((Get-Date -Format s)+' | Gestionnaire demarre.')
                 & $manager
