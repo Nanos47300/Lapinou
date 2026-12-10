@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -98,3 +98,29 @@ jobs:
           if([regex]::Matches($code,'# LapinouOllama41').Count -ne 1){throw 'Assistant duplique'}
           Assert-Syntax $code 'Reparation V4.1 sans duplication'
           if(!$ollamaBlock.Contains('http://127.0.0.1:11434') -or !$ollamaBlock.Contains('/api/tags') -or !$ollamaBlock.Contains('/api/chat') -or !$ollamaBlock.Contains('AllowAutoRedirect=$false')){throw 'API locale incomplete'}
+          $newAuto=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.2-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newAuto 'Installateur V4.2'
+          $autoBlock=Extract-Block $newAuto '$ollamaBlock=@'''
+          Assert-Syntax $autoBlock 'Assistant automatique V4.2'
+          Assert-Syntax (Extract-Block $newAuto '$updaterCode=@''') 'Centre de mises a jour V4.2'
+          $start=$newAuto.IndexOf("    if("+'$previous -ne ')
+          $finish=$newAuto.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.1'
+          . ([scriptblock]::Create($newAuto.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.2' -or [regex]::Matches($code,'# LapinouOllama42').Count -ne 1 -or $code.Contains('# LapinouOllama41') -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.2 incorrecte'}
+          Assert-Syntax $code 'Migration V4.1 vers V4.2'
+          $previous='4.2'
+          . ([scriptblock]::Create($newAuto.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama42').Count -ne 1){throw 'Assistant duplique'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($autoBlock,[ref]$tokens,[ref]$errors)
+          $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LapinouAiAnomalies'},$true)
+          if(!$fn){throw 'Detecteur absent'}
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $sample=@('- USB : brancher le telephone et verifier le cable.','- FLUTTER : aucune session run ou attach detectee.','Retard : 0 | Avance : 0','Modifications locales : 0','Moteur Lapinou : ACTIF','session.json : CMR47 Debug absente ou non debogable','serial: private123') -join [char]10
+          $issues=Get-LapinouAiAnomalies $sample
+          if($issues -notmatch 'USB' -or $issues -notmatch 'Flutter' -or $issues -notmatch 'Historique' -or $issues -match 'private123|Git :|Moteur Lapinou arrete'){throw 'Classification incorrecte'}
+          if(Get-LapinouAiAnomalies 'Retard : 0 | Avance : 0'){throw 'Faux positif Git'}
+          if((Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1') -notmatch 'non publies'){throw 'Avance Git non detectee'}
+          if(!$autoBlock.Contains('ollama-auto.flag') -or !$autoBlock.Contains('AddMinutes(15)') -or !$autoBlock.Contains('ollama-auto-key.txt')){throw 'Consentement ou cadence absent'}
+          Write-Host 'OK analyse des anomalies et filtrage des donnees'
