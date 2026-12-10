@@ -1041,8 +1041,8 @@ $script:lapinouAiTimer.Start()
         }
         default {
             $label.BackColor = [Drawing.Color]::Orange'
-        $code=Replace-One $code "    if ("+'$script:watchAdb -and $lightFlutter.Text -eq ''FLUTTER ARRETE'' -and' '    if ((Get-LapinouContext) -eq ''Android'' -and $script:watchAdb -and $lightFlutter.Text -eq ''FLUTTER ARRETE'' -and'
-        $code=Replace-One $code "    if ("+'$script:watchOllama -and $lightOllama.Text -eq ''OLLAMA ARRETE'' -and' '    if ($script:watchOllama -and $script:lapinouAiApi -eq ''indisponible'' -and'
+        $code=Replace-One $code '    if ($script:watchAdb -and $lightFlutter.Text -eq ''FLUTTER ARRETE'' -and' '    if ((Get-LapinouContext) -eq ''Android'' -and $script:watchAdb -and $lightFlutter.Text -eq ''FLUTTER ARRETE'' -and'
+        $code=Replace-One $code '    if ($script:watchOllama -and $lightOllama.Text -eq ''OLLAMA ARRETE'' -and' '    if ($script:watchOllama -and $script:lapinouAiApi -eq ''indisponible'' -and'
         $code=Replace-One $code '$timer.Interval = 5000
 $timer.Add_Tick({
     try {
