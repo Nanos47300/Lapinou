@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -378,3 +378,36 @@ jobs:
               if(!$completed -or !(Test-Path -LiteralPath (Join-Path $testBase 'launch-ok.txt'))){throw 'Le gestionnaire simule ne demarre pas'}
           }finally{$env:LOCALAPPDATA=$oldLocalAppData;Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue}
           Write-Host 'OK lancement du gestionnaire simule et journal'
+          $memoryRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.6-Installation.ps1')).Replace($crlf,$lf).Replace($lf,$crlf)
+          Assert-Syntax $memoryRaw 'Installateur V4.6 CRLF'
+          $start=$memoryRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$memoryRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.5.2'
+          . ([scriptblock]::Create($memoryRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.6' -or [regex]::Matches($code,'# LapinouOllama46').Count -ne 1 -or $code.Contains('# LapinouOllama45') -or !$code.Contains('# LapinouProjectsLaunch452') -or !$code.Contains('$contextButton.SetBounds(20,43,285,26)')){throw 'Migration V4.6 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF V4.5.2 vers V4.6'
+          $previous='4.6'
+          . ([scriptblock]::Create($memoryRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama46').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Read-LapinouMemory','Write-LapinouMemory','Add-LapinouMemory','Set-LapinouMemoryOutcome','Find-LapinouMemoryHint')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              if(!$fn){throw ('Fonction absente : '+$name)}
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          $mem=Join-Path $env:TEMP ('lapinou-memory-'+[guid]::NewGuid()+'.json')
+          try{
+              $id=Add-LapinouMemory $mem 'Web' 'key1' 'Erreur fictive' 'Solution proposee' 'qwen'
+              if(Find-LapinouMemoryHint $mem 'Web' 'key1'){throw 'Proposition non validee reutilisee'}
+              Set-LapinouMemoryOutcome $mem $id 'Resolu' 'Correction confirmee'
+              if((Find-LapinouMemoryHint $mem 'Web' 'key1') -ne 'Correction confirmee'){throw 'Memoire non retrouvee'}
+              if(Find-LapinouMemoryHint $mem 'Android' 'key1'){throw 'Contexte ignore'}
+              Set-LapinouMemoryOutcome $mem $id 'Non resolu' 'Echec'
+              if(Find-LapinouMemoryHint $mem 'Web' 'key1'){throw 'Echec reutilise'}
+              $items=@(for($i=0;$i -lt 105;$i++){[pscustomobject]@{Id=[string]$i;Context='Web';Outcome='Non verifie'}})
+              Write-LapinouMemory $mem $items
+              $savedItems=@(Read-LapinouMemory $mem)
+              if($savedItems.Count -ne 100 -or $savedItems[0].Id -ne '5'){throw 'Limite de memoire non respectee'}
+          }finally{Remove-Item -LiteralPath $mem -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK memoire locale, validation humaine, contexte et retention'
