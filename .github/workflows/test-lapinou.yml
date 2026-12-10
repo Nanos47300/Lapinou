@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -83,7 +83,7 @@ jobs:
           Assert-Syntax $newUpdater 'Centre de mises a jour V4.1'
           function Replace-One([string]$s,[string]$old,[string]$new){
               $i=$s.IndexOf($old,[StringComparison]::Ordinal)
-              if($i -lt 0 -or $s.IndexOf($old,$i+$old.Length,[StringComparison]::Ordinal) -ge 0){throw 'Ancre non unique'}
+              if($i -lt 0 -or $s.IndexOf($old,$i+$old.Length,[StringComparison]::Ordinal) -ge 0){throw ('Ancre non unique : '+$old)}
               return $s.Substring(0,$i)+$new+$s.Substring($i+$old.Length)
           }
           $code='$form.Text = "Lapinou V4.0"'+[char]10+'# LAPINOU V4.0'+[char]10+'# Version Lapinou : 4.0'+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
@@ -190,3 +190,133 @@ jobs:
           }finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
           if(!$cadenceBlock.Contains('AddMinutes(15)') -or !$code.Contains('AddMinutes(5)')){throw 'Cadences de securite modifiees'}
           Write-Host 'OK cadence, migration et preservation du hot reload'
+          $newStable=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newStable 'Installateur V4.5'
+          $stableBlock=Extract-Block $newStable '$ollamaBlock=@'''
+          Assert-Syntax $stableBlock 'Assistant stabilise V4.5'
+          Assert-Syntax (Extract-Block $newStable '$updaterCode=@''') 'Centre de mises a jour V4.5'
+          # Fixture: exact legacy anchors from the supplied V4.4 interface, no user data.
+          $legacy=@'
+          function Refresh-Status {
+              $c = $null; $logs = $null
+              $engine = @(Get-Engine)
+              $state = if ($engine.Count) {"ACTIF"} else {"ARRETE"}
+              $ollama = if (Get-Process ollama -ErrorAction SilentlyContinue) {
+                  "ACTIF"
+              } else {"ARRETE"}
+
+              $lines = @(
+                  "Projet : CMR47"
+                  "Version Lapinou : 4.4"
+                  "Moteur Lapinou : $state"
+                  "Ollama : $ollama"
+                  "Actualisation : $(Get-Date -Format HH:mm:ss)"
+                  ""
+              )
+              try {
+                  $c = Get-Content $config -Raw | ConvertFrom-Json
+                  if ($logs) {
+                      $lines += ""
+                      $lines += Get-Content $logs.FullName -Tail 12
+                  }
+              } catch {}
+                  $lines = @(Get-Cmr47GitStatus) + @($lines)
+          $status.Lines = [string[]]$lines
+              Update-LapinouDevices
+
+              $issues = @()
+              if (!$c) {
+                  $issues += "CONFIG : fichier local.json inaccessible."
+              } elseif ($c.AutoDebug -eq $false) {
+                  $issues += "DEBUG : option AutoDebug desactivee."
+              }
+              if ($ollama -ne "ACTIF") {
+                  $issues += "OLLAMA : processus non detecte."
+              }
+              $report = @(
+                  "========== DIAGNOSTIC LAPINOU =========="
+                  "Analyse : $(Get-Date -Format HH:mm:ss)"
+                  ""
+              )
+              $report += "Surveillance V2.7 : moteur=$script:watchEngine | ADB=$script:watchAdb | Ollama=$script:watchOllama"
+              $report += ""
+              $status.Lines = [string[]](@($report) + @($lines))
+              if ($ollama -eq "ACTIF") {
+                  Set-LapinouLight $lightOllama "OLLAMA ACTIF" "OK"
+              } else {
+                  Set-LapinouLight $lightOllama "OLLAMA ARRETE" "OFF"
+              }
+              if ($logs) {
+                  Set-LapinouLight $lightJournal "JOURNAL OK" "OK"
+              } elseif ($c) {
+                  Set-LapinouLight $lightJournal "PAS DE JOURNAL" "OFF"
+              } else {
+                  Set-LapinouLight $lightJournal "JOURNAL ?" "UNKNOWN"
+              }
+
+          }
+          function Set-LapinouLight {
+              param($label,[string]$caption,[string]$level)
+              switch ($level) {
+                  default {
+                      $label.BackColor = [Drawing.Color]::Orange
+                  }
+              }
+          }
+          function Update-LapinouDevices {
+              Set-LapinouLight $lightUsb "ADB DECONNECTE" "OFF"
+              Set-LapinouLight $lightFlutter "FLUTTER ARRETE" "OFF"
+          }
+          function Invoke-LapinouWatch {
+              if ($script:watchAdb -and $lightFlutter.Text -eq 'FLUTTER ARRETE' -and
+                  $true) {}
+              if ($script:watchOllama -and $lightOllama.Text -eq 'OLLAMA ARRETE' -and
+                  $true) {}
+          }
+          $timer = New-Object Windows.Forms.Timer
+          $timer.Interval = 5000
+          $timer.Add_Tick({
+              try {
+                  Refresh-Status
+                  Invoke-LapinouWatch
+              } catch {}
+          })
+          '@
+          $legacy=$legacy.Replace(([string][char]13+[char]10),[string][char]10)
+          $code='$form.Text = "Lapinou V4.4"'+[char]10+'# LAPINOU V4.4'+[char]10+$legacy+[char]10+$cadenceBlock+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$newStable.IndexOf("    if("+'$previous -ne ')
+          $finish=$newStable.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.4'
+          . ([scriptblock]::Create($newStable.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5' -or [regex]::Matches($code,'# LapinouOllama45').Count -ne 1 -or $code.Contains('# LapinouOllama44')){throw 'Migration V4.5 incorrecte'}
+          if($code.Contains('$status.Lines =') -or $code.Contains('$control.Text=$newText') -or !$code.Contains('$script:lapinouDiagnosticTimer = $timer') -or !$code.Contains('Write-LapinouDiagnostic $script:lapinouDiagnosticRaw')){throw 'Ecriture concurrente ou cadence non corrigee'}
+          Assert-Syntax $code 'Migration V4.4 vers V4.5'
+          $previous='4.5'
+          . ([scriptblock]::Create($newStable.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($stableBlock,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Get-LapinouDiagnosticSignature','Write-LapinouDiagnostic')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          $one="Analyse : 07:00:00"+[char]10+"Actualisation : 07:00:00"+[char]10+"Etat : OK"
+          $two="Analyse : 07:01:00"+[char]10+"Actualisation : 07:01:00"+[char]10+"Etat : OK"
+          if((Get-LapinouDiagnosticSignature $one) -cne (Get-LapinouDiagnosticSignature $two)){throw 'Horodatage provoque une reecriture'}
+          if((Get-LapinouDiagnosticSignature $one) -ceq (Get-LapinouDiagnosticSignature ($two -replace 'Etat : OK','Etat : ERREUR'))){throw 'Changement reel ignore'}
+          Add-Type -AssemblyName System.Windows.Forms
+          $script:status=New-Object Windows.Forms.TextBox
+          $script:status.Multiline=$true
+          $script:lapinouDiagnosticSignature=''
+          $script:lapinouDiagnosticLog=Join-Path $env:TEMP ('lapinou-diag-'+[guid]::NewGuid()+'.log')
+          $script:changes45=0
+          $script:status.Add_TextChanged({$script:changes45++})
+          try{
+              Write-LapinouDiagnostic $one
+              $script:status.Select(2,3)
+              Write-LapinouDiagnostic $two
+              if($script:changes45 -ne 1 -or $script:status.SelectionStart -ne 2 -or $script:status.SelectionLength -ne 3){throw 'Diagnostic reecrit sans changement'}
+              Write-LapinouDiagnostic ($two -replace 'Etat : OK','Etat : ERREUR')
+              if($script:changes45 -ne 2 -or $script:status.Text -notmatch 'ERREUR' -or !(Test-Path -LiteralPath $script:lapinouDiagnosticLog)){throw 'Changement reel ou journal absent'}
+          }finally{$script:status.Dispose();Remove-Item -LiteralPath $script:lapinouDiagnosticLog -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK rendu unique, comparaison stable et historique'
