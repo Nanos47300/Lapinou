@@ -1,7 +1,7 @@
 name: Tester Lapinou Windows
 on:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2]
+    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -124,3 +124,36 @@ jobs:
           if((Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1') -notmatch 'non publies'){throw 'Avance Git non detectee'}
           if(!$autoBlock.Contains('ollama-auto.flag') -or !$autoBlock.Contains('AddMinutes(15)') -or !$autoBlock.Contains('ollama-auto-key.txt')){throw 'Consentement ou cadence absent'}
           Write-Host 'OK analyse des anomalies et filtrage des donnees'
+          $newContext=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.3-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newContext 'Installateur V4.3'
+          $contextBlock=Extract-Block $newContext '$ollamaBlock=@'''
+          Assert-Syntax $contextBlock 'Assistant et contexte V4.3'
+          Assert-Syntax (Extract-Block $newContext '$updaterCode=@''') 'Centre de mises a jour V4.3'
+          $start=$newContext.IndexOf("    if("+'$previous -ne ')
+          $finish=$newContext.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.2'
+          . ([scriptblock]::Create($newContext.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.3' -or [regex]::Matches($code,'# LapinouOllama43').Count -ne 1 -or $code.Contains('# LapinouOllama42') -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.3 incorrecte'}
+          Assert-Syntax $code 'Migration V4.2 vers V4.3'
+          $previous='4.3'
+          . ([scriptblock]::Create($newContext.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama43').Count -ne 1){throw 'Assistant duplique'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($contextBlock,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Get-LapinouAiAnomalies','Format-LapinouContext')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              if(!$fn){throw ('Fonction absente : '+$name)}
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          if(Get-LapinouAiAnomalies $sample 'Web'){throw 'Fausse alerte Android en mode Web'}
+          $android=Get-LapinouAiAnomalies $sample 'Android'
+          if($android -notmatch 'USB' -or $android -notmatch 'Flutter' -or $android -notmatch 'HISTORIQUE'){throw 'Anomalies Android manquantes'}
+          if(!(Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1' 'Web')){throw 'Anomalie Git masquee en mode Web'}
+          $raw=$sample+[char]10+'Surveillance : moteur=True | ADB=True | Ollama (ancien controle)=False'
+          $formatted=Format-LapinouContext $raw 'Web' 'joignable'
+          if($formatted -notmatch 'NORMAL : USB' -or $formatted -match 'ancien controle' -or $formatted -notmatch 'Historique session.json'){throw 'Presentation Web incorrecte'}
+          $twice=Format-LapinouContext $formatted 'Web' 'joignable'
+          if($twice -ne $formatted){throw 'Diagnostic non idempotent'}
+          $changed=Format-LapinouContext $twice 'Android' 'joignable'
+          if($changed -notmatch 'ATTENTE : USB' -or $changed -match 'NORMAL : USB'){throw 'Changement de contexte incorrect'}
+          Write-Host 'OK contextes Web et Android, historique et diagnostic sans doublon'
