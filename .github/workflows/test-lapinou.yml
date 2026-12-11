@@ -1,7 +1,9 @@
 name: Tester Lapinou Windows
 on:
+  workflow_call:
+  workflow_dispatch:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
+    branches: [stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -13,6 +15,816 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Vérifier la dernière version distribuable
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $latest = Get-ChildItem installateurs -File -Filter 'Lapinou-V*-Installation.ps1' |
+            Where-Object { $_.Name -match '^Lapinou-V[0-9]+(\.[0-9]+)+-Installation\.ps1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          function Assert-Syntax([string]$source,[string]$label) {
+              $tokens=$null;$errors=$null
+              $null=[System.Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
+              if($errors.Count){throw ($label+': '+(($errors|ForEach-Object Message)-join '; '))}
+              Write-Host ('OK '+$label)
+          }
+          function Extract-Block([string]$source,[string]$marker) {
+              $lines=$source.Split([char]10)
+              $begin=-1
+              for($i=0;$i -lt $lines.Count;$i++){if($lines[$i].Trim() -eq $marker){$begin=$i;break}}
+              if($begin -lt 0){throw ('Bloc absent : '+$marker)}
+              $end=-1
+              for($i=$begin+1;$i -lt $lines.Count;$i++){if($lines[$i].Trim() -eq "'@"){$end=$i;break}}
+              if($end -le $begin){throw 'Fin de bloc absente'}
+              return ($lines[($begin+1)..($end-1)] -join [char]10)
+          }
+          $old=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.6-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.0-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $new 'Installateur V4.0'
+          $updater=Extract-Block $new '$updaterCode=@'''
+          $background=Extract-Block $new '$background=@'''
+          $oldBackground=Extract-Block $old '$background=@'''
+          Assert-Syntax $updater 'Centre de mises a jour'
+          Assert-Syntax $background 'Verification en arriere-plan'
+          # Execute the actual migration code taken from the installer, not a duplicated regex.
+          $begin=$new.IndexOf("        "+'$startMarker=')
+          $end=$new.IndexOf(([string][char]10+'    }'+[char]10+[char]10+'    # Preserve'),$begin)
+          if($begin -lt 0 -or $end -le $begin){throw 'Code de migration absent'}
+          $migrate=[scriptblock]::Create($new.Substring($begin,$end-$begin))
+          $activation='$activationTimer=New-Object Windows.Forms.Timer'
+          $prefix='$form=New-Object Windows.Forms.Form'
+          $suffix='$activationTimer.Start()'
+          $fixtures=@(
+              ($prefix+[char]10+$oldBackground+[char]10+$activation+[char]10+$suffix),
+              ($prefix+[char]10+'    '+$oldBackground+[char]10+[char]10+'    '+$activation+[char]10+$suffix),
+              ($prefix+[char]10+$oldBackground.Replace('$script:lapinouUpdateTimer.Start()','    $script:lapinouUpdateTimer.Start()  ')+[char]10+[char]9+[char]10+$activation+[char]10+$suffix),
+              (($prefix+[char]10+'    '+$oldBackground+[char]10+[char]10+$activation+[char]10+$suffix).Replace([string][char]10,([string][char]13+[char]10)))
+          )
+          foreach($fixture in $fixtures){
+              $code=$fixture.Replace(([string][char]13+[char]10),[string][char]10)
+              . $migrate
+              if($code.Contains('LapinouBackgroundUpdates35') -or !$code.Contains('LapinouBackgroundUpdates40')){throw 'Migration incorrecte'}
+              if(!$code.StartsWith($prefix) -or !$code.EndsWith($suffix)){throw 'Code adjacent modifie'}
+              if([regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Bloc duplique'}
+              Assert-Syntax $code 'Migration du bloc existant'
+          }
+          Write-Host 'Syntaxe et migration avec espaces et CRLF OK. Aucun installateur execute.'
+          $prior=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.9-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          $previousBackground=Extract-Block $prior '$background=@'''
+          $code='$form.Text = "Lapinou V3.9"'+[char]10+'# LAPINOU V3.9'+[char]10+'# Version Lapinou : 3.9'+[char]10+$previousBackground+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$new.IndexOf("    if("+'$previous -ne ')
+          $finish=$new.IndexOf(([string][char]10+'    # Preserve'),$start)
+          if($start -lt 0 -or $finish -le $start){throw 'Migration V4.0 absente'}
+          $previous='3.9'
+          . ([scriptblock]::Create($new.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.0' -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1 -or $code.Contains('# LapinouBackgroundUpdates39')){throw 'Migration V3.9 incorrecte'}
+          Assert-Syntax $code 'Migration V3.9 vers V4.0 sans duplication'
+          if(!$updater.Contains('update-silent.flag') -or !$background.Contains('update-silent.flag') -or !$updater.Contains('$cacheHash')){throw 'Mode silencieux ou cache absent'}
+          $newAi=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.1-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newAi 'Installateur V4.1'
+          $ollamaBlock=Extract-Block $newAi '$ollamaBlock=@'''
+          $newUpdater=Extract-Block $newAi '$updaterCode=@'''
+          Assert-Syntax $ollamaBlock 'Assistant Ollama'
+          Assert-Syntax $newUpdater 'Centre de mises a jour V4.1'
+          function Replace-One([string]$s,[string]$old,[string]$new){
+              $i=$s.IndexOf($old,[StringComparison]::Ordinal)
+              if($i -lt 0 -or $s.IndexOf($old,$i+$old.Length,[StringComparison]::Ordinal) -ge 0){throw ('Ancre non unique : '+$old)}
+              return $s.Substring(0,$i)+$new+$s.Substring($i+$old.Length)
+          }
+          $code='$form.Text = "Lapinou V4.0"'+[char]10+'# LAPINOU V4.0'+[char]10+'# Version Lapinou : 4.0'+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$newAi.IndexOf("    if("+'$previous -ne ')
+          $finish=$newAi.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.0'
+          . ([scriptblock]::Create($newAi.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.1' -or [regex]::Matches($code,'# LapinouOllama41').Count -ne 1 -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.1 incorrecte'}
+          Assert-Syntax $code 'Migration V4.0 vers V4.1'
+          $previous='4.1'
+          . ([scriptblock]::Create($newAi.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama41').Count -ne 1){throw 'Assistant duplique'}
+          Assert-Syntax $code 'Reparation V4.1 sans duplication'
+          if(!$ollamaBlock.Contains('http://127.0.0.1:11434') -or !$ollamaBlock.Contains('/api/tags') -or !$ollamaBlock.Contains('/api/chat') -or !$ollamaBlock.Contains('AllowAutoRedirect=$false')){throw 'API locale incomplete'}
+          $newAuto=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.2-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newAuto 'Installateur V4.2'
+          $autoBlock=Extract-Block $newAuto '$ollamaBlock=@'''
+          Assert-Syntax $autoBlock 'Assistant automatique V4.2'
+          Assert-Syntax (Extract-Block $newAuto '$updaterCode=@''') 'Centre de mises a jour V4.2'
+          $start=$newAuto.IndexOf("    if("+'$previous -ne ')
+          $finish=$newAuto.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.1'
+          . ([scriptblock]::Create($newAuto.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.2' -or [regex]::Matches($code,'# LapinouOllama42').Count -ne 1 -or $code.Contains('# LapinouOllama41') -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.2 incorrecte'}
+          Assert-Syntax $code 'Migration V4.1 vers V4.2'
+          $previous='4.2'
+          . ([scriptblock]::Create($newAuto.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama42').Count -ne 1){throw 'Assistant duplique'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($autoBlock,[ref]$tokens,[ref]$errors)
+          $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LapinouAiAnomalies'},$true)
+          if(!$fn){throw 'Detecteur absent'}
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $sample=@('- USB : brancher le telephone et verifier le cable.','- FLUTTER : aucune session run ou attach detectee.','Retard : 0 | Avance : 0','Modifications locales : 0','Moteur Lapinou : ACTIF','session.json : CMR47 Debug absente ou non debogable','serial: private123') -join [char]10
+          $issues=Get-LapinouAiAnomalies $sample
+          if($issues -notmatch 'USB' -or $issues -notmatch 'Flutter' -or $issues -notmatch 'Historique' -or $issues -match 'private123|Git :|Moteur Lapinou arrete'){throw 'Classification incorrecte'}
+          if(Get-LapinouAiAnomalies 'Retard : 0 | Avance : 0'){throw 'Faux positif Git'}
+          if((Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1') -notmatch 'non publies'){throw 'Avance Git non detectee'}
+          if(!$autoBlock.Contains('ollama-auto.flag') -or !$autoBlock.Contains('AddMinutes(15)') -or !$autoBlock.Contains('ollama-auto-key.txt')){throw 'Consentement ou cadence absent'}
+          Write-Host 'OK analyse des anomalies et filtrage des donnees'
+          $newContext=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.3-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newContext 'Installateur V4.3'
+          $contextBlock=Extract-Block $newContext '$ollamaBlock=@'''
+          Assert-Syntax $contextBlock 'Assistant et contexte V4.3'
+          Assert-Syntax (Extract-Block $newContext '$updaterCode=@''') 'Centre de mises a jour V4.3'
+          $start=$newContext.IndexOf("    if("+'$previous -ne ')
+          $finish=$newContext.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.2'
+          . ([scriptblock]::Create($newContext.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.3' -or [regex]::Matches($code,'# LapinouOllama43').Count -ne 1 -or $code.Contains('# LapinouOllama42') -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.3 incorrecte'}
+          Assert-Syntax $code 'Migration V4.2 vers V4.3'
+          $previous='4.3'
+          . ([scriptblock]::Create($newContext.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama43').Count -ne 1){throw 'Assistant duplique'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($contextBlock,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Get-LapinouAiAnomalies','Format-LapinouContext')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              if(!$fn){throw ('Fonction absente : '+$name)}
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          if(Get-LapinouAiAnomalies $sample 'Web'){throw 'Fausse alerte Android en mode Web'}
+          $android=Get-LapinouAiAnomalies $sample 'Android'
+          if($android -notmatch 'USB' -or $android -notmatch 'Flutter' -or $android -notmatch 'HISTORIQUE'){throw 'Anomalies Android manquantes'}
+          if(!(Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1' 'Web')){throw 'Anomalie Git masquee en mode Web'}
+          $raw=$sample+[char]10+'Surveillance : moteur=True | ADB=True | Ollama (ancien controle)=False'
+          $formatted=Format-LapinouContext $raw 'Web' 'joignable'
+          if($formatted -notmatch 'NORMAL : USB' -or $formatted -match 'ancien controle' -or $formatted -notmatch 'Historique session.json'){throw 'Presentation Web incorrecte'}
+          $twice=Format-LapinouContext $formatted 'Web' 'joignable'
+          if($twice -ne $formatted){throw 'Diagnostic non idempotent'}
+          $changed=Format-LapinouContext $twice 'Android' 'joignable'
+          if($changed -notmatch 'ATTENTE : USB' -or $changed -match 'NORMAL : USB'){throw 'Changement de contexte incorrect'}
+          Write-Host 'OK contextes Web et Android, historique et diagnostic sans doublon'
+          $newCadence=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.4-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newCadence 'Installateur V4.4'
+          $cadenceBlock=Extract-Block $newCadence '$ollamaBlock=@'''
+          Assert-Syntax $cadenceBlock 'Assistant et cadence V4.4'
+          Assert-Syntax (Extract-Block $newCadence '$updaterCode=@''') 'Centre de mises a jour V4.4'
+          $code+=[char]10+('$timer.Interval = 5000'+[char]10+'$timer.Add_Tick({ Refresh-Status })'+[char]10+'$flutterTimer.Interval = 5000'+[char]10+'$flutterTimer.Add_Tick({ Reload-Flutter })'+[char]10+'if(((Get-Date) - $script:gitLastCheck).TotalSeconds -lt 30){return $script:gitSummary}')
+          $start=$newCadence.IndexOf("    if("+'$previous -ne ')
+          $finish=$newCadence.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.3'
+          . ([scriptblock]::Create($newCadence.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.4' -or [regex]::Matches($code,'# LapinouOllama44').Count -ne 1 -or $code.Contains('# LapinouOllama43')){throw 'Migration V4.4 incorrecte'}
+          if(!$code.Contains('$timer.Interval = 60000') -or !$code.Contains('$flutterTimer.Interval = 5000') -or !$code.Contains('TotalSeconds -lt 300')){throw 'Cadence historique incorrecte'}
+          Assert-Syntax $code 'Migration V4.3 vers V4.4'
+          $previous='4.4'
+          . ([scriptblock]::Create($newCadence.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouCadenceStatus44').Count -ne 1 -or [regex]::Matches($code,'# LapinouCadenceGit44').Count -ne 1){throw 'Cadence dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($cadenceBlock,[ref]$tokens,[ref]$errors)
+          $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LapinouCadence'},$true)
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $tmp=Join-Path $env:TEMP ('cadence-'+[guid]::NewGuid()+'.json')
+          try{
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 60 -or $cad.Ollama -ne 60){throw 'Valeurs par defaut incorrectes'}
+              [IO.File]::WriteAllText($tmp,'{"Diagnostic":120,"Ollama":90}')
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 120 -or $cad.Ollama -ne 90){throw 'Preferences ignorees'}
+              [IO.File]::WriteAllText($tmp,'{"Diagnostic":5,"Ollama":1000}')
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 60 -or $cad.Ollama -ne 60){throw 'Limites non appliquees'}
+          }finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
+          if(!$cadenceBlock.Contains('AddMinutes(15)') -or !$code.Contains('AddMinutes(5)')){throw 'Cadences de securite modifiees'}
+          Write-Host 'OK cadence, migration et preservation du hot reload'
+          $newStable=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newStable 'Installateur V4.5'
+          $stableBlock=Extract-Block $newStable '$ollamaBlock=@'''
+          Assert-Syntax $stableBlock 'Assistant stabilise V4.5'
+          Assert-Syntax (Extract-Block $newStable '$updaterCode=@''') 'Centre de mises a jour V4.5'
+          # Fixture: exact legacy anchors from the supplied V4.4 interface, no user data.
+          $legacy=@'
+          function Refresh-Status {
+              $c = $null; $logs = $null
+              $engine = @(Get-Engine)
+              $state = if ($engine.Count) {"ACTIF"} else {"ARRETE"}
+              $ollama = if (Get-Process ollama -ErrorAction SilentlyContinue) {
+                  "ACTIF"
+              } else {"ARRETE"}
+
+              $lines = @(
+                  "Projet : CMR47"
+                  "Version Lapinou : 4.4"
+                  "Moteur Lapinou : $state"
+                  "Ollama : $ollama"
+                  "Actualisation : $(Get-Date -Format HH:mm:ss)"
+                  ""
+              )
+              try {
+                  $c = Get-Content $config -Raw | ConvertFrom-Json
+                  if ($logs) {
+                      $lines += ""
+                      $lines += Get-Content $logs.FullName -Tail 12
+                  }
+              } catch {}
+                  $lines = @(Get-Cmr47GitStatus) + @($lines)
+          $status.Lines = [string[]]$lines
+              Update-LapinouDevices
+
+              $issues = @()
+              if (!$c) {
+                  $issues += "CONFIG : fichier local.json inaccessible."
+              } elseif ($c.AutoDebug -eq $false) {
+                  $issues += "DEBUG : option AutoDebug desactivee."
+              }
+              if ($ollama -ne "ACTIF") {
+                  $issues += "OLLAMA : processus non detecte."
+              }
+              $report = @(
+                  "========== DIAGNOSTIC LAPINOU =========="
+                  "Analyse : $(Get-Date -Format HH:mm:ss)"
+                  ""
+              )
+              $report += "Surveillance V2.7 : moteur=$script:watchEngine | ADB=$script:watchAdb | Ollama=$script:watchOllama"
+              $report += ""
+              $status.Lines = [string[]](@($report) + @($lines))
+              if ($ollama -eq "ACTIF") {
+                  Set-LapinouLight $lightOllama "OLLAMA ACTIF" "OK"
+              } else {
+                  Set-LapinouLight $lightOllama "OLLAMA ARRETE" "OFF"
+              }
+              if ($logs) {
+                  Set-LapinouLight $lightJournal "JOURNAL OK" "OK"
+              } elseif ($c) {
+                  Set-LapinouLight $lightJournal "PAS DE JOURNAL" "OFF"
+              } else {
+                  Set-LapinouLight $lightJournal "JOURNAL ?" "UNKNOWN"
+              }
+
+          }
+          function Set-LapinouLight {
+              param($label,[string]$caption,[string]$level)
+              switch ($level) {
+                  default {
+                      $label.BackColor = [Drawing.Color]::Orange
+                  }
+              }
+          }
+          function Update-LapinouDevices {
+              Set-LapinouLight $lightUsb "ADB DECONNECTE" "OFF"
+              Set-LapinouLight $lightFlutter "FLUTTER ARRETE" "OFF"
+          }
+          function Invoke-LapinouWatch {
+              if ($script:watchAdb -and $lightFlutter.Text -eq 'FLUTTER ARRETE' -and
+                  $true) {}
+              if ($script:watchOllama -and $lightOllama.Text -eq 'OLLAMA ARRETE' -and
+                  $true) {}
+          }
+          $timer = New-Object Windows.Forms.Timer
+          $timer.Interval = 5000
+          $timer.Add_Tick({
+              try {
+                  Refresh-Status
+                  Invoke-LapinouWatch
+              } catch {}
+          })
+          '@
+          $legacy=$legacy.Replace(([string][char]13+[char]10),[string][char]10)
+          $code='$form.Text = "Lapinou V4.4"'+[char]10+'# LAPINOU V4.4'+[char]10+$legacy+[char]10+$cadenceBlock+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$newStable.IndexOf("    if("+'$previous -ne ')
+          $finish=$newStable.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.4'
+          . ([scriptblock]::Create($newStable.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5' -or [regex]::Matches($code,'# LapinouOllama45').Count -ne 1 -or $code.Contains('# LapinouOllama44')){throw 'Migration V4.5 incorrecte'}
+          if($code.Contains('$status.Lines =') -or $code.Contains('$control.Text=$newText') -or !$code.Contains('$script:lapinouDiagnosticTimer = $timer') -or !$code.Contains('Write-LapinouDiagnostic $script:lapinouDiagnosticRaw')){throw 'Ecriture concurrente ou cadence non corrigee'}
+          Assert-Syntax $code 'Migration V4.4 vers V4.5'
+          $previous='4.5'
+          . ([scriptblock]::Create($newStable.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($stableBlock,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Get-LapinouDiagnosticSignature','Write-LapinouDiagnostic')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          $one="Analyse : 07:00:00"+[char]10+"Actualisation : 07:00:00"+[char]10+"Etat : OK"
+          $two="Analyse : 07:01:00"+[char]10+"Actualisation : 07:01:00"+[char]10+"Etat : OK"
+          if((Get-LapinouDiagnosticSignature $one) -cne (Get-LapinouDiagnosticSignature $two)){throw 'Horodatage provoque une reecriture'}
+          if((Get-LapinouDiagnosticSignature $one) -ceq (Get-LapinouDiagnosticSignature ($two -replace 'Etat : OK','Etat : ERREUR'))){throw 'Changement reel ignore'}
+          Add-Type -AssemblyName System.Windows.Forms
+          $script:status=New-Object Windows.Forms.TextBox
+          $script:status.Multiline=$true
+          $script:lapinouDiagnosticSignature=''
+          $script:lapinouDiagnosticLog=Join-Path $env:TEMP ('lapinou-diag-'+[guid]::NewGuid()+'.log')
+          $script:changes45=0
+          $script:status.Add_TextChanged({$script:changes45++})
+          try{
+              Write-LapinouDiagnostic $one
+              $script:status.Select(2,3)
+              Write-LapinouDiagnostic $two
+              if($script:changes45 -ne 1 -or $script:status.SelectionStart -ne 2 -or $script:status.SelectionLength -ne 3){throw 'Diagnostic reecrit sans changement'}
+              Write-LapinouDiagnostic ($two -replace 'Etat : OK','Etat : ERREUR')
+              if($script:changes45 -ne 2 -or $script:status.Text -notmatch 'ERREUR' -or !(Test-Path -LiteralPath $script:lapinouDiagnosticLog)){throw 'Changement reel ou journal absent'}
+          }finally{$script:status.Dispose();Remove-Item -LiteralPath $script:lapinouDiagnosticLog -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK rendu unique, comparaison stable et historique'
+          # Test the distributed CRLF installer without normalizing its source.
+          $patchRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5.1-Installation.ps1'))
+          $patchRaw=$patchRaw.Replace(([string][char]13+[char]10),[string][char]10).Replace([string][char]10,([string][char]13+[char]10))
+          Assert-Syntax $patchRaw 'Installateur V4.5.1 CRLF'
+          $tokens=$null;$errors=$null
+          $patchAst=[System.Management.Automation.Language.Parser]::ParseInput($patchRaw,[ref]$tokens,[ref]$errors)
+          $replaceFn=$patchAst.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Replace-One'},$false)
+          if(!$replaceFn){throw 'Fonction de migration absente'}
+          . ([scriptblock]::Create($replaceFn.Extent.Text))
+          $lf=[string][char]10;$crlf=[string][char]13+[char]10
+          if((Replace-One ('a'+$lf+'b') ('a'+$crlf+'b') ('c'+$crlf+'d')) -cne ('c'+$lf+'d')){throw 'CRLF des ancres non corrige'}
+          $code='$form.Text = "Lapinou V4.4"'+$lf+'# LAPINOU V4.4'+$lf+$legacy+$lf+$cadenceBlock+$lf+$background+$lf+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$patchRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$patchRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.4'
+          . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5\.1' -or $code.Contains('$status.Lines =') -or !$code.Contains('$script:lapinouDiagnosticTimer = $timer')){throw 'Migration CRLF V4.4 vers V4.5.1 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF reelle V4.4 vers V4.5.1'
+          $previous='4.5.1'
+          . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration CRLF dupliquee'}
+          Write-Host 'OK migration avec source CRLF et interface LF, comme sur le PC'
+          $repairRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5.2-Installation.ps1')).Replace($crlf,$lf).Replace($lf,$crlf)
+          Assert-Syntax $repairRaw 'Installateur V4.5.2 CRLF'
+          $code+=$lf+('$projectsButton.Add_Click({'+$lf+'    $manager = "$env:LOCALAPPDATA\Lapinou\Lapinou-Projets.ps1"'+$lf+'    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (''-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "{0}"'' -f $manager)'+$lf+'})')
+          $start=$repairRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$repairRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.5.1'
+          . ([scriptblock]::Create($repairRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5\.2' -or [regex]::Matches($code,'# LapinouProjectsLaunch452').Count -ne 1 -or !$code.Contains('$contextButton.SetBounds(20,43,285,26)')){throw 'Migration V4.5.2 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF V4.5.1 vers V4.5.2'
+          $previous='4.5.2'
+          . ([scriptblock]::Create($repairRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouProjectsLaunch452').Count -ne 1 -or [regex]::Matches($code,'# LapinouHeader452').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+          $handler=$ast.Find({param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Expression.Extent.Text -eq '$projectsButton' -and $n.Member.Extent.Text -eq 'Add_Click'},$true)
+          if(!$handler -or $handler.Extent.Text.Contains('-WindowStyle Hidden') -or !$handler.Extent.Text.Contains('-WindowStyle Normal') -or !$handler.Extent.Text.Contains('projects-launch.log')){throw 'Lancement visible ou journal absent'}
+          # Execute the actual click handler against a disposable simulated project manager.
+          $oldLocalAppData=$env:LOCALAPPDATA
+          $testRoot=Join-Path $env:TEMP ('lapinou-launch-'+[guid]::NewGuid())
+          try{
+              $env:LOCALAPPDATA=$testRoot
+              $testBase=Join-Path $testRoot 'Lapinou'
+              $null=New-Item -ItemType Directory -Path $testBase -Force
+              $stub=Join-Path $testBase 'Lapinou-Projets.ps1'
+              [IO.File]::WriteAllText($stub,'[IO.File]::WriteAllText((Join-Path $PSScriptRoot "launch-ok.txt"),"OK")')
+              $handlerText=$handler.Arguments[0].ScriptBlock.Extent.Text
+              & ([scriptblock]::Create($handlerText.Substring(1,$handlerText.Length-2)))
+              $launchLog=Join-Path $testBase 'projects-launch.log'
+              $deadline=(Get-Date).AddSeconds(25)
+              do{
+                  Start-Sleep -Milliseconds 250
+                  $completed=(Test-Path -LiteralPath $launchLog) -and ([IO.File]::ReadAllText($launchLog) -match 'Gestionnaire ferme')
+              }until($completed -or (Get-Date) -ge $deadline)
+              if(!$completed -or !(Test-Path -LiteralPath (Join-Path $testBase 'launch-ok.txt'))){throw 'Le gestionnaire simule ne demarre pas'}
+          }finally{$env:LOCALAPPDATA=$oldLocalAppData;Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK lancement du gestionnaire simule et journal'
+          $memoryRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.6-Installation.ps1')).Replace($crlf,$lf).Replace($lf,$crlf)
+          Assert-Syntax $memoryRaw 'Installateur V4.6 CRLF'
+          $start=$memoryRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$memoryRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.5.2'
+          . ([scriptblock]::Create($memoryRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.6' -or [regex]::Matches($code,'# LapinouOllama46').Count -ne 1 -or $code.Contains('# LapinouOllama45') -or !$code.Contains('# LapinouProjectsLaunch452') -or !$code.Contains('$contextButton.SetBounds(20,43,285,26)')){throw 'Migration V4.6 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF V4.5.2 vers V4.6'
+          $previous='4.6'
+          . ([scriptblock]::Create($memoryRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama46').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Read-LapinouMemory','Write-LapinouMemory','Add-LapinouMemory','Set-LapinouMemoryOutcome','Find-LapinouMemoryHint')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              if(!$fn){throw ('Fonction absente : '+$name)}
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          $mem=Join-Path $env:TEMP ('lapinou-memory-'+[guid]::NewGuid()+'.json')
+          try{
+              $id=Add-LapinouMemory $mem 'Web' 'key1' 'Erreur fictive' 'Solution proposee' 'qwen'
+              if(Find-LapinouMemoryHint $mem 'Web' 'key1'){throw 'Proposition non validee reutilisee'}
+              Set-LapinouMemoryOutcome $mem $id 'Resolu' 'Correction confirmee'
+              if((Find-LapinouMemoryHint $mem 'Web' 'key1') -ne 'Correction confirmee'){throw 'Memoire non retrouvee'}
+              if(Find-LapinouMemoryHint $mem 'Android' 'key1'){throw 'Contexte ignore'}
+              Set-LapinouMemoryOutcome $mem $id 'Non resolu' 'Echec'
+              if(Find-LapinouMemoryHint $mem 'Web' 'key1'){throw 'Echec reutilise'}
+              $items=@(for($i=0;$i -lt 105;$i++){[pscustomobject]@{Id=[string]$i;Context='Web';Outcome='Non verifie'}})
+              Write-LapinouMemory $mem $items
+              $savedItems=@(Read-LapinouMemory $mem)
+              if($savedItems.Count -ne 100 -or $savedItems[0].Id -ne '5'){throw 'Limite de memoire non respectee'}
+          }finally{Remove-Item -LiteralPath $mem -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK memoire locale, validation humaine, contexte et retention'
+ } |
+            Sort-Object { [version]($_.Name -replace '^Lapinou-V','' -replace '-Installation\.ps1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          function Assert-Syntax([string]$source,[string]$label) {
+              $tokens=$null;$errors=$null
+              $null=[System.Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
+              if($errors.Count){throw ($label+': '+(($errors|ForEach-Object Message)-join '; '))}
+              Write-Host ('OK '+$label)
+          }
+          function Extract-Block([string]$source,[string]$marker) {
+              $lines=$source.Split([char]10)
+              $begin=-1
+              for($i=0;$i -lt $lines.Count;$i++){if($lines[$i].Trim() -eq $marker){$begin=$i;break}}
+              if($begin -lt 0){throw ('Bloc absent : '+$marker)}
+              $end=-1
+              for($i=$begin+1;$i -lt $lines.Count;$i++){if($lines[$i].Trim() -eq "'@"){$end=$i;break}}
+              if($end -le $begin){throw 'Fin de bloc absente'}
+              return ($lines[($begin+1)..($end-1)] -join [char]10)
+          }
+          $old=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.6-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          $new=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.0-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $new 'Installateur V4.0'
+          $updater=Extract-Block $new '$updaterCode=@'''
+          $background=Extract-Block $new '$background=@'''
+          $oldBackground=Extract-Block $old '$background=@'''
+          Assert-Syntax $updater 'Centre de mises a jour'
+          Assert-Syntax $background 'Verification en arriere-plan'
+          # Execute the actual migration code taken from the installer, not a duplicated regex.
+          $begin=$new.IndexOf("        "+'$startMarker=')
+          $end=$new.IndexOf(([string][char]10+'    }'+[char]10+[char]10+'    # Preserve'),$begin)
+          if($begin -lt 0 -or $end -le $begin){throw 'Code de migration absent'}
+          $migrate=[scriptblock]::Create($new.Substring($begin,$end-$begin))
+          $activation='$activationTimer=New-Object Windows.Forms.Timer'
+          $prefix='$form=New-Object Windows.Forms.Form'
+          $suffix='$activationTimer.Start()'
+          $fixtures=@(
+              ($prefix+[char]10+$oldBackground+[char]10+$activation+[char]10+$suffix),
+              ($prefix+[char]10+'    '+$oldBackground+[char]10+[char]10+'    '+$activation+[char]10+$suffix),
+              ($prefix+[char]10+$oldBackground.Replace('$script:lapinouUpdateTimer.Start()','    $script:lapinouUpdateTimer.Start()  ')+[char]10+[char]9+[char]10+$activation+[char]10+$suffix),
+              (($prefix+[char]10+'    '+$oldBackground+[char]10+[char]10+$activation+[char]10+$suffix).Replace([string][char]10,([string][char]13+[char]10)))
+          )
+          foreach($fixture in $fixtures){
+              $code=$fixture.Replace(([string][char]13+[char]10),[string][char]10)
+              . $migrate
+              if($code.Contains('LapinouBackgroundUpdates35') -or !$code.Contains('LapinouBackgroundUpdates40')){throw 'Migration incorrecte'}
+              if(!$code.StartsWith($prefix) -or !$code.EndsWith($suffix)){throw 'Code adjacent modifie'}
+              if([regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Bloc duplique'}
+              Assert-Syntax $code 'Migration du bloc existant'
+          }
+          Write-Host 'Syntaxe et migration avec espaces et CRLF OK. Aucun installateur execute.'
+          $prior=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V3.9-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          $previousBackground=Extract-Block $prior '$background=@'''
+          $code='$form.Text = "Lapinou V3.9"'+[char]10+'# LAPINOU V3.9'+[char]10+'# Version Lapinou : 3.9'+[char]10+$previousBackground+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$new.IndexOf("    if("+'$previous -ne ')
+          $finish=$new.IndexOf(([string][char]10+'    # Preserve'),$start)
+          if($start -lt 0 -or $finish -le $start){throw 'Migration V4.0 absente'}
+          $previous='3.9'
+          . ([scriptblock]::Create($new.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.0' -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1 -or $code.Contains('# LapinouBackgroundUpdates39')){throw 'Migration V3.9 incorrecte'}
+          Assert-Syntax $code 'Migration V3.9 vers V4.0 sans duplication'
+          if(!$updater.Contains('update-silent.flag') -or !$background.Contains('update-silent.flag') -or !$updater.Contains('$cacheHash')){throw 'Mode silencieux ou cache absent'}
+          $newAi=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.1-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newAi 'Installateur V4.1'
+          $ollamaBlock=Extract-Block $newAi '$ollamaBlock=@'''
+          $newUpdater=Extract-Block $newAi '$updaterCode=@'''
+          Assert-Syntax $ollamaBlock 'Assistant Ollama'
+          Assert-Syntax $newUpdater 'Centre de mises a jour V4.1'
+          function Replace-One([string]$s,[string]$old,[string]$new){
+              $i=$s.IndexOf($old,[StringComparison]::Ordinal)
+              if($i -lt 0 -or $s.IndexOf($old,$i+$old.Length,[StringComparison]::Ordinal) -ge 0){throw ('Ancre non unique : '+$old)}
+              return $s.Substring(0,$i)+$new+$s.Substring($i+$old.Length)
+          }
+          $code='$form.Text = "Lapinou V4.0"'+[char]10+'# LAPINOU V4.0'+[char]10+'# Version Lapinou : 4.0'+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$newAi.IndexOf("    if("+'$previous -ne ')
+          $finish=$newAi.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.0'
+          . ([scriptblock]::Create($newAi.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.1' -or [regex]::Matches($code,'# LapinouOllama41').Count -ne 1 -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.1 incorrecte'}
+          Assert-Syntax $code 'Migration V4.0 vers V4.1'
+          $previous='4.1'
+          . ([scriptblock]::Create($newAi.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama41').Count -ne 1){throw 'Assistant duplique'}
+          Assert-Syntax $code 'Reparation V4.1 sans duplication'
+          if(!$ollamaBlock.Contains('http://127.0.0.1:11434') -or !$ollamaBlock.Contains('/api/tags') -or !$ollamaBlock.Contains('/api/chat') -or !$ollamaBlock.Contains('AllowAutoRedirect=$false')){throw 'API locale incomplete'}
+          $newAuto=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.2-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newAuto 'Installateur V4.2'
+          $autoBlock=Extract-Block $newAuto '$ollamaBlock=@'''
+          Assert-Syntax $autoBlock 'Assistant automatique V4.2'
+          Assert-Syntax (Extract-Block $newAuto '$updaterCode=@''') 'Centre de mises a jour V4.2'
+          $start=$newAuto.IndexOf("    if("+'$previous -ne ')
+          $finish=$newAuto.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.1'
+          . ([scriptblock]::Create($newAuto.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.2' -or [regex]::Matches($code,'# LapinouOllama42').Count -ne 1 -or $code.Contains('# LapinouOllama41') -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.2 incorrecte'}
+          Assert-Syntax $code 'Migration V4.1 vers V4.2'
+          $previous='4.2'
+          . ([scriptblock]::Create($newAuto.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama42').Count -ne 1){throw 'Assistant duplique'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($autoBlock,[ref]$tokens,[ref]$errors)
+          $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LapinouAiAnomalies'},$true)
+          if(!$fn){throw 'Detecteur absent'}
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $sample=@('- USB : brancher le telephone et verifier le cable.','- FLUTTER : aucune session run ou attach detectee.','Retard : 0 | Avance : 0','Modifications locales : 0','Moteur Lapinou : ACTIF','session.json : CMR47 Debug absente ou non debogable','serial: private123') -join [char]10
+          $issues=Get-LapinouAiAnomalies $sample
+          if($issues -notmatch 'USB' -or $issues -notmatch 'Flutter' -or $issues -notmatch 'Historique' -or $issues -match 'private123|Git :|Moteur Lapinou arrete'){throw 'Classification incorrecte'}
+          if(Get-LapinouAiAnomalies 'Retard : 0 | Avance : 0'){throw 'Faux positif Git'}
+          if((Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1') -notmatch 'non publies'){throw 'Avance Git non detectee'}
+          if(!$autoBlock.Contains('ollama-auto.flag') -or !$autoBlock.Contains('AddMinutes(15)') -or !$autoBlock.Contains('ollama-auto-key.txt')){throw 'Consentement ou cadence absent'}
+          Write-Host 'OK analyse des anomalies et filtrage des donnees'
+          $newContext=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.3-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newContext 'Installateur V4.3'
+          $contextBlock=Extract-Block $newContext '$ollamaBlock=@'''
+          Assert-Syntax $contextBlock 'Assistant et contexte V4.3'
+          Assert-Syntax (Extract-Block $newContext '$updaterCode=@''') 'Centre de mises a jour V4.3'
+          $start=$newContext.IndexOf("    if("+'$previous -ne ')
+          $finish=$newContext.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.2'
+          . ([scriptblock]::Create($newContext.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.3' -or [regex]::Matches($code,'# LapinouOllama43').Count -ne 1 -or $code.Contains('# LapinouOllama42') -or [regex]::Matches($code,'# LapinouBackgroundUpdates40').Count -ne 1){throw 'Migration V4.3 incorrecte'}
+          Assert-Syntax $code 'Migration V4.2 vers V4.3'
+          $previous='4.3'
+          . ([scriptblock]::Create($newContext.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama43').Count -ne 1){throw 'Assistant duplique'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($contextBlock,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Get-LapinouAiAnomalies','Format-LapinouContext')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              if(!$fn){throw ('Fonction absente : '+$name)}
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          if(Get-LapinouAiAnomalies $sample 'Web'){throw 'Fausse alerte Android en mode Web'}
+          $android=Get-LapinouAiAnomalies $sample 'Android'
+          if($android -notmatch 'USB' -or $android -notmatch 'Flutter' -or $android -notmatch 'HISTORIQUE'){throw 'Anomalies Android manquantes'}
+          if(!(Get-LapinouAiAnomalies 'Retard : 2 | Avance : 1' 'Web')){throw 'Anomalie Git masquee en mode Web'}
+          $raw=$sample+[char]10+'Surveillance : moteur=True | ADB=True | Ollama (ancien controle)=False'
+          $formatted=Format-LapinouContext $raw 'Web' 'joignable'
+          if($formatted -notmatch 'NORMAL : USB' -or $formatted -match 'ancien controle' -or $formatted -notmatch 'Historique session.json'){throw 'Presentation Web incorrecte'}
+          $twice=Format-LapinouContext $formatted 'Web' 'joignable'
+          if($twice -ne $formatted){throw 'Diagnostic non idempotent'}
+          $changed=Format-LapinouContext $twice 'Android' 'joignable'
+          if($changed -notmatch 'ATTENTE : USB' -or $changed -match 'NORMAL : USB'){throw 'Changement de contexte incorrect'}
+          Write-Host 'OK contextes Web et Android, historique et diagnostic sans doublon'
+          $newCadence=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.4-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newCadence 'Installateur V4.4'
+          $cadenceBlock=Extract-Block $newCadence '$ollamaBlock=@'''
+          Assert-Syntax $cadenceBlock 'Assistant et cadence V4.4'
+          Assert-Syntax (Extract-Block $newCadence '$updaterCode=@''') 'Centre de mises a jour V4.4'
+          $code+=[char]10+('$timer.Interval = 5000'+[char]10+'$timer.Add_Tick({ Refresh-Status })'+[char]10+'$flutterTimer.Interval = 5000'+[char]10+'$flutterTimer.Add_Tick({ Reload-Flutter })'+[char]10+'if(((Get-Date) - $script:gitLastCheck).TotalSeconds -lt 30){return $script:gitSummary}')
+          $start=$newCadence.IndexOf("    if("+'$previous -ne ')
+          $finish=$newCadence.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.3'
+          . ([scriptblock]::Create($newCadence.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.4' -or [regex]::Matches($code,'# LapinouOllama44').Count -ne 1 -or $code.Contains('# LapinouOllama43')){throw 'Migration V4.4 incorrecte'}
+          if(!$code.Contains('$timer.Interval = 60000') -or !$code.Contains('$flutterTimer.Interval = 5000') -or !$code.Contains('TotalSeconds -lt 300')){throw 'Cadence historique incorrecte'}
+          Assert-Syntax $code 'Migration V4.3 vers V4.4'
+          $previous='4.4'
+          . ([scriptblock]::Create($newCadence.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouCadenceStatus44').Count -ne 1 -or [regex]::Matches($code,'# LapinouCadenceGit44').Count -ne 1){throw 'Cadence dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($cadenceBlock,[ref]$tokens,[ref]$errors)
+          $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-LapinouCadence'},$true)
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $tmp=Join-Path $env:TEMP ('cadence-'+[guid]::NewGuid()+'.json')
+          try{
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 60 -or $cad.Ollama -ne 60){throw 'Valeurs par defaut incorrectes'}
+              [IO.File]::WriteAllText($tmp,'{"Diagnostic":120,"Ollama":90}')
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 120 -or $cad.Ollama -ne 90){throw 'Preferences ignorees'}
+              [IO.File]::WriteAllText($tmp,'{"Diagnostic":5,"Ollama":1000}')
+              $cad=Get-LapinouCadence $tmp
+              if($cad.Diagnostic -ne 60 -or $cad.Ollama -ne 60){throw 'Limites non appliquees'}
+          }finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
+          if(!$cadenceBlock.Contains('AddMinutes(15)') -or !$code.Contains('AddMinutes(5)')){throw 'Cadences de securite modifiees'}
+          Write-Host 'OK cadence, migration et preservation du hot reload'
+          $newStable=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5-Installation.ps1')).Replace(([string][char]13+[char]10),[string][char]10)
+          Assert-Syntax $newStable 'Installateur V4.5'
+          $stableBlock=Extract-Block $newStable '$ollamaBlock=@'''
+          Assert-Syntax $stableBlock 'Assistant stabilise V4.5'
+          Assert-Syntax (Extract-Block $newStable '$updaterCode=@''') 'Centre de mises a jour V4.5'
+          # Fixture: exact legacy anchors from the supplied V4.4 interface, no user data.
+          $legacy=@'
+          function Refresh-Status {
+              $c = $null; $logs = $null
+              $engine = @(Get-Engine)
+              $state = if ($engine.Count) {"ACTIF"} else {"ARRETE"}
+              $ollama = if (Get-Process ollama -ErrorAction SilentlyContinue) {
+                  "ACTIF"
+              } else {"ARRETE"}
+
+              $lines = @(
+                  "Projet : CMR47"
+                  "Version Lapinou : 4.4"
+                  "Moteur Lapinou : $state"
+                  "Ollama : $ollama"
+                  "Actualisation : $(Get-Date -Format HH:mm:ss)"
+                  ""
+              )
+              try {
+                  $c = Get-Content $config -Raw | ConvertFrom-Json
+                  if ($logs) {
+                      $lines += ""
+                      $lines += Get-Content $logs.FullName -Tail 12
+                  }
+              } catch {}
+                  $lines = @(Get-Cmr47GitStatus) + @($lines)
+          $status.Lines = [string[]]$lines
+              Update-LapinouDevices
+
+              $issues = @()
+              if (!$c) {
+                  $issues += "CONFIG : fichier local.json inaccessible."
+              } elseif ($c.AutoDebug -eq $false) {
+                  $issues += "DEBUG : option AutoDebug desactivee."
+              }
+              if ($ollama -ne "ACTIF") {
+                  $issues += "OLLAMA : processus non detecte."
+              }
+              $report = @(
+                  "========== DIAGNOSTIC LAPINOU =========="
+                  "Analyse : $(Get-Date -Format HH:mm:ss)"
+                  ""
+              )
+              $report += "Surveillance V2.7 : moteur=$script:watchEngine | ADB=$script:watchAdb | Ollama=$script:watchOllama"
+              $report += ""
+              $status.Lines = [string[]](@($report) + @($lines))
+              if ($ollama -eq "ACTIF") {
+                  Set-LapinouLight $lightOllama "OLLAMA ACTIF" "OK"
+              } else {
+                  Set-LapinouLight $lightOllama "OLLAMA ARRETE" "OFF"
+              }
+              if ($logs) {
+                  Set-LapinouLight $lightJournal "JOURNAL OK" "OK"
+              } elseif ($c) {
+                  Set-LapinouLight $lightJournal "PAS DE JOURNAL" "OFF"
+              } else {
+                  Set-LapinouLight $lightJournal "JOURNAL ?" "UNKNOWN"
+              }
+
+          }
+          function Set-LapinouLight {
+              param($label,[string]$caption,[string]$level)
+              switch ($level) {
+                  default {
+                      $label.BackColor = [Drawing.Color]::Orange
+                  }
+              }
+          }
+          function Update-LapinouDevices {
+              Set-LapinouLight $lightUsb "ADB DECONNECTE" "OFF"
+              Set-LapinouLight $lightFlutter "FLUTTER ARRETE" "OFF"
+          }
+          function Invoke-LapinouWatch {
+              if ($script:watchAdb -and $lightFlutter.Text -eq 'FLUTTER ARRETE' -and
+                  $true) {}
+              if ($script:watchOllama -and $lightOllama.Text -eq 'OLLAMA ARRETE' -and
+                  $true) {}
+          }
+          $timer = New-Object Windows.Forms.Timer
+          $timer.Interval = 5000
+          $timer.Add_Tick({
+              try {
+                  Refresh-Status
+                  Invoke-LapinouWatch
+              } catch {}
+          })
+          '@
+          $legacy=$legacy.Replace(([string][char]13+[char]10),[string][char]10)
+          $code='$form.Text = "Lapinou V4.4"'+[char]10+'# LAPINOU V4.4'+[char]10+$legacy+[char]10+$cadenceBlock+[char]10+$background+[char]10+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$newStable.IndexOf("    if("+'$previous -ne ')
+          $finish=$newStable.IndexOf(([string][char]10+'    # Preserve'),$start)
+          $previous='4.4'
+          . ([scriptblock]::Create($newStable.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5' -or [regex]::Matches($code,'# LapinouOllama45').Count -ne 1 -or $code.Contains('# LapinouOllama44')){throw 'Migration V4.5 incorrecte'}
+          if($code.Contains('$status.Lines =') -or $code.Contains('$control.Text=$newText') -or !$code.Contains('$script:lapinouDiagnosticTimer = $timer') -or !$code.Contains('Write-LapinouDiagnostic $script:lapinouDiagnosticRaw')){throw 'Ecriture concurrente ou cadence non corrigee'}
+          Assert-Syntax $code 'Migration V4.4 vers V4.5'
+          $previous='4.5'
+          . ([scriptblock]::Create($newStable.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($stableBlock,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Get-LapinouDiagnosticSignature','Write-LapinouDiagnostic')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          $one="Analyse : 07:00:00"+[char]10+"Actualisation : 07:00:00"+[char]10+"Etat : OK"
+          $two="Analyse : 07:01:00"+[char]10+"Actualisation : 07:01:00"+[char]10+"Etat : OK"
+          if((Get-LapinouDiagnosticSignature $one) -cne (Get-LapinouDiagnosticSignature $two)){throw 'Horodatage provoque une reecriture'}
+          if((Get-LapinouDiagnosticSignature $one) -ceq (Get-LapinouDiagnosticSignature ($two -replace 'Etat : OK','Etat : ERREUR'))){throw 'Changement reel ignore'}
+          Add-Type -AssemblyName System.Windows.Forms
+          $script:status=New-Object Windows.Forms.TextBox
+          $script:status.Multiline=$true
+          $script:lapinouDiagnosticSignature=''
+          $script:lapinouDiagnosticLog=Join-Path $env:TEMP ('lapinou-diag-'+[guid]::NewGuid()+'.log')
+          $script:changes45=0
+          $script:status.Add_TextChanged({$script:changes45++})
+          try{
+              Write-LapinouDiagnostic $one
+              $script:status.Select(2,3)
+              Write-LapinouDiagnostic $two
+              if($script:changes45 -ne 1 -or $script:status.SelectionStart -ne 2 -or $script:status.SelectionLength -ne 3){throw 'Diagnostic reecrit sans changement'}
+              Write-LapinouDiagnostic ($two -replace 'Etat : OK','Etat : ERREUR')
+              if($script:changes45 -ne 2 -or $script:status.Text -notmatch 'ERREUR' -or !(Test-Path -LiteralPath $script:lapinouDiagnosticLog)){throw 'Changement reel ou journal absent'}
+          }finally{$script:status.Dispose();Remove-Item -LiteralPath $script:lapinouDiagnosticLog -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK rendu unique, comparaison stable et historique'
+          # Test the distributed CRLF installer without normalizing its source.
+          $patchRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5.1-Installation.ps1'))
+          $patchRaw=$patchRaw.Replace(([string][char]13+[char]10),[string][char]10).Replace([string][char]10,([string][char]13+[char]10))
+          Assert-Syntax $patchRaw 'Installateur V4.5.1 CRLF'
+          $tokens=$null;$errors=$null
+          $patchAst=[System.Management.Automation.Language.Parser]::ParseInput($patchRaw,[ref]$tokens,[ref]$errors)
+          $replaceFn=$patchAst.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Replace-One'},$false)
+          if(!$replaceFn){throw 'Fonction de migration absente'}
+          . ([scriptblock]::Create($replaceFn.Extent.Text))
+          $lf=[string][char]10;$crlf=[string][char]13+[char]10
+          if((Replace-One ('a'+$lf+'b') ('a'+$crlf+'b') ('c'+$crlf+'d')) -cne ('c'+$lf+'d')){throw 'CRLF des ancres non corrige'}
+          $code='$form.Text = "Lapinou V4.4"'+$lf+'# LAPINOU V4.4'+$lf+$legacy+$lf+$cadenceBlock+$lf+$background+$lf+'$activationTimer=New-Object Windows.Forms.Timer'
+          $start=$patchRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$patchRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.4'
+          . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5\.1' -or $code.Contains('$status.Lines =') -or !$code.Contains('$script:lapinouDiagnosticTimer = $timer')){throw 'Migration CRLF V4.4 vers V4.5.1 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF reelle V4.4 vers V4.5.1'
+          $previous='4.5.1'
+          . ([scriptblock]::Create($patchRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouSingleDiagnostic45').Count -ne 1){throw 'Migration CRLF dupliquee'}
+          Write-Host 'OK migration avec source CRLF et interface LF, comme sur le PC'
+          $repairRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.5.2-Installation.ps1')).Replace($crlf,$lf).Replace($lf,$crlf)
+          Assert-Syntax $repairRaw 'Installateur V4.5.2 CRLF'
+          $code+=$lf+('$projectsButton.Add_Click({'+$lf+'    $manager = "$env:LOCALAPPDATA\Lapinou\Lapinou-Projets.ps1"'+$lf+'    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (''-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "{0}"'' -f $manager)'+$lf+'})')
+          $start=$repairRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$repairRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.5.1'
+          . ([scriptblock]::Create($repairRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.5\.2' -or [regex]::Matches($code,'# LapinouProjectsLaunch452').Count -ne 1 -or !$code.Contains('$contextButton.SetBounds(20,43,285,26)')){throw 'Migration V4.5.2 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF V4.5.1 vers V4.5.2'
+          $previous='4.5.2'
+          . ([scriptblock]::Create($repairRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouProjectsLaunch452').Count -ne 1 -or [regex]::Matches($code,'# LapinouHeader452').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+          $handler=$ast.Find({param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Expression.Extent.Text -eq '$projectsButton' -and $n.Member.Extent.Text -eq 'Add_Click'},$true)
+          if(!$handler -or $handler.Extent.Text.Contains('-WindowStyle Hidden') -or !$handler.Extent.Text.Contains('-WindowStyle Normal') -or !$handler.Extent.Text.Contains('projects-launch.log')){throw 'Lancement visible ou journal absent'}
+          # Execute the actual click handler against a disposable simulated project manager.
+          $oldLocalAppData=$env:LOCALAPPDATA
+          $testRoot=Join-Path $env:TEMP ('lapinou-launch-'+[guid]::NewGuid())
+          try{
+              $env:LOCALAPPDATA=$testRoot
+              $testBase=Join-Path $testRoot 'Lapinou'
+              $null=New-Item -ItemType Directory -Path $testBase -Force
+              $stub=Join-Path $testBase 'Lapinou-Projets.ps1'
+              [IO.File]::WriteAllText($stub,'[IO.File]::WriteAllText((Join-Path $PSScriptRoot "launch-ok.txt"),"OK")')
+              $handlerText=$handler.Arguments[0].ScriptBlock.Extent.Text
+              & ([scriptblock]::Create($handlerText.Substring(1,$handlerText.Length-2)))
+              $launchLog=Join-Path $testBase 'projects-launch.log'
+              $deadline=(Get-Date).AddSeconds(25)
+              do{
+                  Start-Sleep -Milliseconds 250
+                  $completed=(Test-Path -LiteralPath $launchLog) -and ([IO.File]::ReadAllText($launchLog) -match 'Gestionnaire ferme')
+              }until($completed -or (Get-Date) -ge $deadline)
+              if(!$completed -or !(Test-Path -LiteralPath (Join-Path $testBase 'launch-ok.txt'))){throw 'Le gestionnaire simule ne demarre pas'}
+          }finally{$env:LOCALAPPDATA=$oldLocalAppData;Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK lancement du gestionnaire simule et journal'
+          $memoryRaw=[IO.File]::ReadAllText((Resolve-Path 'installateurs/Lapinou-V4.6-Installation.ps1')).Replace($crlf,$lf).Replace($lf,$crlf)
+          Assert-Syntax $memoryRaw 'Installateur V4.6 CRLF'
+          $start=$memoryRaw.IndexOf("    if("+'$previous -ne ')
+          $finish=$memoryRaw.IndexOf(($crlf+'    # Preserve'),$start)
+          $previous='4.5.2'
+          . ([scriptblock]::Create($memoryRaw.Substring($start,$finish-$start)))
+          if($code -notmatch 'Lapinou V4\.6' -or [regex]::Matches($code,'# LapinouOllama46').Count -ne 1 -or $code.Contains('# LapinouOllama45') -or !$code.Contains('# LapinouProjectsLaunch452') -or !$code.Contains('$contextButton.SetBounds(20,43,285,26)')){throw 'Migration V4.6 incorrecte'}
+          Assert-Syntax $code 'Migration CRLF V4.5.2 vers V4.6'
+          $previous='4.6'
+          . ([scriptblock]::Create($memoryRaw.Substring($start,$finish-$start)))
+          if([regex]::Matches($code,'# LapinouOllama46').Count -ne 1){throw 'Migration dupliquee'}
+          $tokens=$null;$errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+          foreach($name in @('Read-LapinouMemory','Write-LapinouMemory','Add-LapinouMemory','Set-LapinouMemoryOutcome','Find-LapinouMemoryHint')){
+              $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+              if(!$fn){throw ('Fonction absente : '+$name)}
+              . ([scriptblock]::Create($fn.Extent.Text))
+          }
+          $mem=Join-Path $env:TEMP ('lapinou-memory-'+[guid]::NewGuid()+'.json')
+          try{
+              $id=Add-LapinouMemory $mem 'Web' 'key1' 'Erreur fictive' 'Solution proposee' 'qwen'
+              if(Find-LapinouMemoryHint $mem 'Web' 'key1'){throw 'Proposition non validee reutilisee'}
+              Set-LapinouMemoryOutcome $mem $id 'Resolu' 'Correction confirmee'
+              if((Find-LapinouMemoryHint $mem 'Web' 'key1') -ne 'Correction confirmee'){throw 'Memoire non retrouvee'}
+              if(Find-LapinouMemoryHint $mem 'Android' 'key1'){throw 'Contexte ignore'}
+              Set-LapinouMemoryOutcome $mem $id 'Non resolu' 'Echec'
+              if(Find-LapinouMemoryHint $mem 'Web' 'key1'){throw 'Echec reutilise'}
+              $items=@(for($i=0;$i -lt 105;$i++){[pscustomobject]@{Id=[string]$i;Context='Web';Outcome='Non verifie'}})
+              Write-LapinouMemory $mem $items
+              $savedItems=@(Read-LapinouMemory $mem)
+              if($savedItems.Count -ne 100 -or $savedItems[0].Id -ne '5'){throw 'Limite de memoire non respectee'}
+          }finally{Remove-Item -LiteralPath $mem -Force -ErrorAction SilentlyContinue}
+          Write-Host 'OK memoire locale, validation humaine, contexte et retention'
+,'') } |
+            Select-Object -Last 1
+          if (!$latest) { throw 'Aucun installateur valide' }
+          $tokens = $null; $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($latest.FullName,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw (($errors | ForEach-Object Message) -join '; ') }
+          $suite = Get-Content .github/workflows/test-lapinou.yml -Raw
+          if (!$suite.Contains($latest.Name)) { throw ('Tests specifiques absents : ' + $latest.Name) }
       - name: Syntaxe PowerShell 5.1 et migration
         shell: powershell
         run: |
