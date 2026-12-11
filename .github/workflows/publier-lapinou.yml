@@ -6,17 +6,26 @@ on:
     paths:
       - 'installateurs/Lapinou-V*-Installation.ps1'
       - '.github/workflows/publier-lapinou.yml'
+      - '.github/workflows/test-lapinou.yml'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: publication-lapinou
   cancel-in-progress: false
 
 jobs:
+  tests-windows:
+    uses: ./.github/workflows/test-lapinou.yml
+    permissions:
+      contents: read
   release:
+    needs: tests-windows
+    if: github.ref == 'refs/heads/main' && success()
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
