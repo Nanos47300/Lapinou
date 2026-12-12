@@ -4,7 +4,7 @@ if($PSVersionTable.PSVersion.Major -ne 5){throw 'Windows PowerShell 5.1 requis.'
 $repo=Split-Path $PSScriptRoot
 if(!$Installer){$Installer=& "$repo\build\Construire.ps1"}
 $Installer=(Resolve-Path $Installer).Path
-if([IO.Path]::GetFileName($Installer) -cne 'Lapinou-V4.7-Installation.ps1'){throw 'Nom incompatible avec le centre 4.6.'}
+if([IO.Path]::GetFileName($Installer) -cne 'Lapinou-V4.8-Installation.ps1'){throw 'Nom incompatible avec le centre 4.6.'}
 $id=[guid]::NewGuid().ToString('N')
 $temp=Join-Path $repo "Lapinou Test $id"
 $env:LAPINOU_TEST_ID=$id
@@ -75,7 +75,11 @@ try {
     $projects=Join-Path $root 'projets.json'
     [IO.File]::WriteAllText($projects,'[{"Name":"Projet A","Path":"X:\\"},{"Name":"Projet B","Path":"X:\\"}]')
     $saved=Hash $projects
+    $preference=Join-Path $root 'theme.txt'
+    [IO.File]::WriteAllText($preference,'Jour')
     Run $ui '-Smoke'
+    Assert ([IO.File]::ReadAllText($preference) -eq 'Jour') 'Preference de theme perdue'
+    Write-Host 'OK themes, synthese, diagnostic et boutons a taille minimale'
     Assert ((Get-Content "$root\work-context.txt" -Raw) -eq 'Web') 'Bascule des modes'
     Write-Host 'OK clic Mes projets, 2 projets, Android et Web'
     Set-Content -LiteralPath $ui -Value 'function broken {'

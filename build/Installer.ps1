@@ -8,8 +8,8 @@ try{$actual=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetB
 if($expected -cne $actual){throw 'Contenu endommage.'}
 $bundle=$payload|ConvertFrom-Json
 $names=@($bundle.PSObject.Properties.Name | Where-Object {$_ -ne 'Lanceur.cs'})
-if($names.Count -ne 12 -or @($names|Where-Object {$_ -notmatch '^Lapinou(-[a-z]+)?\.ps1$'}).Count){throw 'Manifeste incorrect.'}
-if($CheckOnly){Write-Output 'Lapinou 4.7 - contenu intact';return}
+if($names.Count -ne 13 -or @($names|Where-Object {$_ -notmatch '^Lapinou(-[a-z]+)?\.ps1$'}).Count){throw 'Manifeste incorrect.'}
+if($CheckOnly){Write-Output 'Lapinou 4.8 - contenu intact';return}
 $prefix='Local\'
 $root=Join-Path $env:LOCALAPPDATA 'Lapinou'
 $startup=[Environment]::GetFolderPath('Startup')
@@ -142,7 +142,7 @@ try {
         $link.TargetPath=$launcher
         $link.WorkingDirectory=$root
         $link.Arguments=if($n -eq 'Demarrage.lnk'){'/auto'}else{''}
-        $link.Description='Lapinou 4.7'
+        $link.Description='Lapinou 4.8'
         $link.Save()
         $old=$ws.CreateShortcut($targets[$n])
         if($old.TargetPath -ne $launcher -or $old.Arguments -ne $link.Arguments){$linksOK=$false}
@@ -171,9 +171,9 @@ try {
             Replace-File $to $copy
             $hashes[$n]=Digest $copy
             if($n -like '*.ps1'){try{Check-Code $copy}catch{$validOld=$false}}
-        }elseif($n -like '*.ps1' -and $n -notin @('Lapinou-Processus.ps1','Lapinou-Moteur.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1')){$validOld=$false}
+        }elseif($n -like '*.ps1' -and $n -notin @('Lapinou-Processus.ps1','Lapinou-Moteur.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1','Lapinou-Theme.ps1')){$validOld=$false}
     }
-    if($prior -and [IO.File]::ReadAllText($interface).Contains('Lapinou V4.7') -and !$same){$validOld=$false}
+    if($prior -and [IO.File]::ReadAllText($interface).Contains('Lapinou V4.8') -and !$same){$validOld=$false}
     foreach($n in $managed){
         Replace-File (Join-Path $stage $n) $targets[$n]
         $changed+=$n
@@ -182,7 +182,7 @@ try {
     $ui=$null
     Start-UI $true
     $stopped=$false
-    Report 'V4.7 prete.'
+    Report 'V4.8 prete.'
     try {
         if($validOld){
             [IO.File]::WriteAllText((Join-Path $backup 'verified.json'),($hashes|ConvertTo-Json))
@@ -190,7 +190,7 @@ try {
         else{Rename-Item -LiteralPath $backup -NewName ('Recuperation-'+[IO.Path]::GetFileName($backup))}
         Trim-Managed
     }catch{Report ('Maintenance : '+$_.Exception.Message)}
-    Write-Output 'Lapinou V4.7 installe et redemarre.'
+    Write-Output 'Lapinou V4.8 installe et redemarre.'
 } catch {
     $reason=$_.Exception.Message
     Report $reason

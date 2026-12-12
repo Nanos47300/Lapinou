@@ -10,7 +10,7 @@ $repoFile = Join-Path $root 'update-repository.txt'
 . "$PSScriptRoot\Lapinou-Processus.ps1"
 $defaultRepo = 'Nanos47300/Lapinou'
 $baseNames = @('Lapinou.ps1','Lapinou-Interface.ps1','Lapinou-Actions.ps1','Lapinou-Commandes.ps1','Lapinou-MiseAJour.ps1','Lapinou-Projets.ps1','Lapinou-Serveurs.ps1')
-$optionalNames = @('Lapinou-Flutter.ps1','Lapinou-Moteur.ps1','Lapinou-Processus.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1')
+$optionalNames = @('Lapinou-Flutter.ps1','Lapinou-Moteur.ps1','Lapinou-Processus.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1','Lapinou-Theme.ps1')
 $names = $baseNames + $optionalNames
 $null = New-Item -ItemType Directory -Force -Path $backups,$downloads
 $guard = [Threading.Mutex]::new($false,'Local\LapinouUpdater')
@@ -222,7 +222,7 @@ $restore.Add_Click({
     try {
         $item=$list.SelectedItem; if(!$item){throw 'Choisir une sauvegarde dans historique.'}
         if((Convert-Version $item.Version) -gt (Convert-Version (Get-Version $interface))){throw 'Sauvegarde plus recente : utiliser le gestionnaire de cette version.'}
-        $required=@($baseNames); if((Convert-Version $item.Version) -ge [version]'4.7'){$required+=$optionalNames}; if((Convert-Version $item.Version) -ge [version]'2.8'){$required+= 'Lapinou-Flutter.ps1'}
+        $required=@($baseNames); if((Convert-Version $item.Version) -ge [version]'4.7'){$required+=@($optionalNames | Where-Object {$_ -ne 'Lapinou-Theme.ps1'})}; if((Convert-Version $item.Version) -ge [version]'4.8'){$required+='Lapinou-Theme.ps1'}; if((Convert-Version $item.Version) -ge [version]'2.8'){$required+= 'Lapinou-Flutter.ps1'}
         if($item.Path -like '*\Valide-*'){
             $verified=Get-Content -LiteralPath (Join-Path $item.Path 'verified.json') -Raw | ConvertFrom-Json
             foreach($n in $names){

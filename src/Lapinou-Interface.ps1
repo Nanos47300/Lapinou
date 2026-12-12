@@ -28,29 +28,16 @@ if (!$acquired) {
 
 $form = New-Object Windows.Forms.Form
 if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
-$form.Text = "Lapinou V4.7 - CMR47"
-$form.Size = New-Object Drawing.Size(780,520)
+$form.Text = "Lapinou V4.8 - CMR47"
 $form.StartPosition = "CenterScreen"
-$form.BackColor = [Drawing.Color]::FromArgb(24,27,34)
-$form.ForeColor = [Drawing.Color]::White
 
-$title = New-Object Windows.Forms.Label
-$title.Text = "LAPINOU V4.7"
-$title.Font = New-Object Drawing.Font("Segoe UI",24)
-$title.ForeColor = [Drawing.Color]::Orange
-$title.Location = New-Object Drawing.Point(20,15)
-$title.AutoSize = $true
-$form.Controls.Add($title)
+$form.SuspendLayout()
+. "$PSScriptRoot\Lapinou-Theme.ps1"
 
 $status = New-Object Windows.Forms.TextBox
 $status.Multiline = $true
 $status.ReadOnly = $true
 $status.ScrollBars = "Vertical"
-$status.Location = New-Object Drawing.Point(20,75)
-$status.Size = New-Object Drawing.Size(720,320)
-$status.BackColor = [Drawing.Color]::FromArgb(35,40,49)
-$status.ForeColor = [Drawing.Color]::White
-$status.Font = New-Object Drawing.Font("Consolas",11)
 $form.Controls.Add($status)
 
 function Get-Engine {
@@ -99,7 +86,7 @@ function Refresh-Status {
 
     $lines = @(
         "Projet : CMR47"
-        "Version Lapinou : 4.7"
+        "Version Lapinou : 4.8"
         "Moteur Lapinou : $state"
         "Ollama : $ollama"
         "Actualisation : $(Get-Date -Format HH:mm:ss)"
@@ -134,7 +121,7 @@ function Refresh-Status {
         Set-LapinouLight $lightUsb "ADB : NON REQUIS (WEB)" "NEUTRAL"
         Set-LapinouLight $lightFlutter "FLUTTER : NON REQUIS (WEB)" "NEUTRAL"
     }
-    $contextButton.Text = "MODE "+$context.ToUpperInvariant()
+    $contextButton.Text = "Mode "+$context
     $issues = @()
 
     if ($script:engineUnknown) {
@@ -267,17 +254,10 @@ function Refresh-Status {
         Set-LapinouLight $lightJournal "JOURNAL ?" "UNKNOWN"
     }
     Write-LapinouDiagnostic $script:lapinouDiagnosticRaw
+    Update-LapinouOverview $issues $context
 }
 
 $start = New-Object Windows.Forms.Button
-$start.Text = "Demarrer le moteur"
-$start.Location = New-Object Drawing.Point(20,415)
-$start.Size = New-Object Drawing.Size(200,40)
-$start.ForeColor = [Drawing.Color]::Black
-$start.BackColor = [Drawing.Color]::Orange
-$start.UseVisualStyleBackColor = $false
-$start.FlatStyle = 'Flat'
-$start.Font = New-Object Drawing.Font("Segoe UI", 11, [Drawing.FontStyle]::Bold)
 $start.Add_Click({
     $script:watchEngine = $true
     $engineWatchItem.Checked = $true
@@ -289,17 +269,8 @@ $start.Add_Click({
 $form.Controls.Add($start)
 
 $refresh = New-Object Windows.Forms.Button
-$refresh.Text = "Actualiser"
-$refresh.Location = New-Object Drawing.Point(240,415)
-$refresh.Size = New-Object Drawing.Size(150,40)
-$refresh.ForeColor = [Drawing.Color]::Black
-$refresh.BackColor = [Drawing.Color]::Gainsboro
-$refresh.UseVisualStyleBackColor = $false
-$refresh.FlatStyle = 'Flat'
-$refresh.Font = New-Object Drawing.Font("Segoe UI", 11, [Drawing.FontStyle]::Bold)
 $refresh.Add_Click({ Refresh-Status })
 $form.Controls.Add($refresh)
-
 
 $script:lapinouQuit = $false
 
@@ -316,32 +287,16 @@ function Open-LapinouJournal {
     Start-Process notepad.exe -ArgumentList ('"'+$script:watchLog+'"')
 }
 $journal = New-Object Windows.Forms.Button
-$journal.Text = "Journal"
-$journal.Location = New-Object Drawing.Point(410,415)
-$journal.Size = New-Object Drawing.Size(150,40)
-$journal.BackColor = [Drawing.Color]::Gainsboro
-$journal.ForeColor = [Drawing.Color]::Black
-$journal.UseVisualStyleBackColor = $false
-$journal.FlatStyle = 'Flat'
-$journal.Font = New-Object Drawing.Font("Segoe UI",11,[Drawing.FontStyle]::Bold)
 $journal.Add_Click({ Open-LapinouJournal })
 $form.Controls.Add($journal)
 
 $reduce = New-Object Windows.Forms.Button
-$reduce.Text = "Reduire"
-$reduce.Location = New-Object Drawing.Point(580,415)
-$reduce.Size = New-Object Drawing.Size(160,40)
-$reduce.BackColor = [Drawing.Color]::Gainsboro
-$reduce.ForeColor = [Drawing.Color]::Black
-$reduce.UseVisualStyleBackColor = $false
-$reduce.FlatStyle = 'Flat'
-$reduce.Font = New-Object Drawing.Font("Segoe UI",11,[Drawing.FontStyle]::Bold)
 $reduce.Add_Click({ $form.Hide() })
 $form.Controls.Add($reduce)
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Application
-$tray.Text = "Lapinou V4.7 - CMR47"
+$tray.Text = "Lapinou V4.8 - CMR47"
 $tray.Visible = !$env:LAPINOU_TEST_ID
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
@@ -372,9 +327,6 @@ $form.Add_FormClosing({
     }
 })
 
-
-$form.ClientSize = New-Object Drawing.Size(760,520)
-
 function Stop-LapinouEngine {
     $engines = @(Get-Engine)
     if($script:engineUnknown){throw 'Inventaire indisponible.'}
@@ -402,14 +354,6 @@ function Stop-LapinouEngine {
 }
 
 $stopButton = New-Object Windows.Forms.Button
-$stopButton.Text = "Arreter le moteur"
-$stopButton.Location = New-Object Drawing.Point(20,465)
-$stopButton.Size = New-Object Drawing.Size(350,40)
-$stopButton.BackColor = [Drawing.Color]::Firebrick
-$stopButton.ForeColor = [Drawing.Color]::White
-$stopButton.UseVisualStyleBackColor = $false
-$stopButton.FlatStyle = 'Flat'
-$stopButton.Font = New-Object Drawing.Font("Segoe UI",12,[Drawing.FontStyle]::Bold)
 $stopButton.Add_Click({
     try {
         $result = Stop-LapinouEngine
@@ -427,14 +371,6 @@ $stopButton.Add_Click({
 $form.Controls.Add($stopButton)
 
 $restartButton = New-Object Windows.Forms.Button
-$restartButton.Text = "Redemarrer le moteur"
-$restartButton.Location = New-Object Drawing.Point(390,465)
-$restartButton.Size = New-Object Drawing.Size(350,40)
-$restartButton.BackColor = [Drawing.Color]::Orange
-$restartButton.ForeColor = [Drawing.Color]::Black
-$restartButton.UseVisualStyleBackColor = $false
-$restartButton.FlatStyle = 'Flat'
-$restartButton.Font = New-Object Drawing.Font("Segoe UI",12,[Drawing.FontStyle]::Bold)
 $restartButton.Add_Click({
     try {
         if (Stop-LapinouEngine) {
@@ -447,65 +383,14 @@ $restartButton.Add_Click({
 })
 $form.Controls.Add($restartButton)
 
+$lightEngine = New-LapinouLight "Moteur"
+$lightOllama = New-LapinouLight "Ollama"
+$lightReload = New-LapinouLight "AutoDebug"
+$lightJournal = New-LapinouLight "Journal"
 
-$status.Location = New-Object Drawing.Point(20,125)
-$status.Size = New-Object Drawing.Size(720,270)
+$lightUsb = New-LapinouLight "ADB"
 
-function New-LapinouLight {
-    param([string]$name,[int]$x)
-
-    $label = New-Object Windows.Forms.Label
-    $label.Text = "$name : ..."
-    $label.Location = New-Object Drawing.Point($x,75)
-    $label.Size = New-Object Drawing.Size(172,38)
-    $label.TextAlign = 'MiddleCenter'
-    $label.BackColor = [Drawing.Color]::DarkOrange
-    $label.ForeColor = [Drawing.Color]::Black
-    $label.Font = New-Object Drawing.Font("Segoe UI",10,[Drawing.FontStyle]::Bold)
-    $form.Controls.Add($label)
-    return $label
-}
-
-function Set-LapinouLight {
-    param($label,[string]$caption,[string]$level)
-
-    $label.Text = $caption
-    switch ($level) {
-        'OK' {
-            $label.BackColor = [Drawing.Color]::ForestGreen
-            $label.ForeColor = [Drawing.Color]::White
-        }
-        'OFF' {
-            $label.BackColor = [Drawing.Color]::Firebrick
-            $label.ForeColor = [Drawing.Color]::White
-        }
-        "NEUTRAL" {
-            $label.BackColor = [Drawing.Color]::DimGray
-            $label.ForeColor = [Drawing.Color]::White
-        }
-        default {
-            $label.BackColor = [Drawing.Color]::Orange
-            $label.ForeColor = [Drawing.Color]::Black
-        }
-    }
-}
-
-$lightEngine = New-LapinouLight "Moteur" 20
-$lightOllama = New-LapinouLight "Ollama" 202
-$lightReload = New-LapinouLight "AutoDebug" 384
-$lightJournal = New-LapinouLight "Journal" 566
-
-
-$status.Location = New-Object Drawing.Point(20,175)
-$status.Size = New-Object Drawing.Size(720,220)
-
-$lightUsb = New-LapinouLight "ADB" 20
-$lightUsb.Location = New-Object Drawing.Point(20,125)
-$lightUsb.Size = New-Object Drawing.Size(350,38)
-
-$lightFlutter = New-LapinouLight "Flutter" 390
-$lightFlutter.Location = New-Object Drawing.Point(390,125)
-$lightFlutter.Size = New-Object Drawing.Size(350,38)
+$lightFlutter = New-LapinouLight "Flutter"
 
 function Update-LapinouDevices {
     try {
@@ -573,7 +458,6 @@ function Update-LapinouDevices {
     }
 }
 
-
 $script:gitLastCheck = [datetime]::MinValue
 $script:gitSummary = @("Git : verification en cours")
 
@@ -639,9 +523,6 @@ function Get-Cmr47GitStatus {
 
     return $script:gitSummary
 }
-
-
-$form.ClientSize = New-Object Drawing.Size(760,570)
 
 function Enable-LapinouAutoDebug {
     $c = Get-Content $config -Raw | ConvertFrom-Json
@@ -709,16 +590,6 @@ function Start-LapinouADB {
 }
 
 $repairButton = New-Object Windows.Forms.Button
-$repairButton.Text = "REPARER LAPINOU"
-$repairButton.Location = New-Object Drawing.Point(20,515)
-$repairButton.Size = New-Object Drawing.Size(720,40)
-$repairButton.BackColor = [Drawing.Color]::FromArgb(100,45,160)
-$repairButton.ForeColor = [Drawing.Color]::White
-$repairButton.UseVisualStyleBackColor = $false
-$repairButton.FlatStyle = 'Flat'
-$repairButton.Font = New-Object Drawing.Font(
-    "Segoe UI",12,[Drawing.FontStyle]::Bold
-)
 $form.Controls.Add($repairButton)
 
 $repairMenu = New-Object Windows.Forms.ContextMenuStrip
@@ -779,9 +650,6 @@ $repairButton.Add_Click({
     )
 })
 
-
-$form.ClientSize = New-Object Drawing.Size(760,620)
-
 function Start-LapinouCommand {
     param([string]$action)
 
@@ -805,16 +673,6 @@ function Start-LapinouCommand {
 }
 
 $buildButton = New-Object Windows.Forms.Button
-$buildButton.Text = "COMPILATION ET PUBLICATION"
-$buildButton.Location = New-Object Drawing.Point(20,565)
-$buildButton.Size = New-Object Drawing.Size(720,40)
-$buildButton.BackColor = [Drawing.Color]::FromArgb(20,95,170)
-$buildButton.ForeColor = [Drawing.Color]::White
-$buildButton.UseVisualStyleBackColor = $false
-$buildButton.FlatStyle = 'Flat'
-$buildButton.Font = New-Object Drawing.Font(
-    "Segoe UI",12,[Drawing.FontStyle]::Bold
-)
 
 $form.Controls.Add($buildButton)
 
@@ -849,18 +707,7 @@ $buildButton.Add_Click({
     )
 })
 
-
 $projectsButton = New-Object Windows.Forms.Button
-$projectsButton.Text = "MES PROJETS"
-$projectsButton.Location = [Drawing.Point]::new(465,20)
-$projectsButton.Size = [Drawing.Size]::new(275,40)
-$projectsButton.BackColor = [Drawing.Color]::Orange
-$projectsButton.ForeColor = [Drawing.Color]::Black
-$projectsButton.UseVisualStyleBackColor = $false
-$projectsButton.FlatStyle = 'Flat'
-$projectsButton.Font = [Drawing.Font]::new(
-    "Segoe UI",12,[Drawing.FontStyle]::Bold
-)
 
 # LapinouProjectsLaunch452
 $projectsButton.Add_Click({
@@ -881,21 +728,7 @@ $projectsButton.Add_Click({
 
 $form.Controls.Add($projectsButton)
 
-
-$projectsButton.Location = [Drawing.Point]::new(540,20)
-$projectsButton.Size = [Drawing.Size]::new(200,40)
-
 $updateButton = New-Object Windows.Forms.Button
-$updateButton.Text = "MISES A JOUR"
-$updateButton.Location = [Drawing.Point]::new(325,20)
-$updateButton.Size = [Drawing.Size]::new(200,40)
-$updateButton.BackColor = [Drawing.Color]::FromArgb(20,95,170)
-$updateButton.ForeColor = [Drawing.Color]::White
-$updateButton.UseVisualStyleBackColor = $false
-$updateButton.FlatStyle = 'Flat'
-$updateButton.Font = [Drawing.Font]::new(
-    "Segoe UI",11,[Drawing.FontStyle]::Bold
-)
 
 $updateMenu = New-Object Windows.Forms.ContextMenuStrip
 
@@ -1025,18 +858,9 @@ $watchLogItem.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList ('"' + $script:watchLog + '"')
 })
-Write-LapinouWatchLog 'Interface V4.7 lancee.'
+Write-LapinouWatchLog 'Interface V4.8 lancee.'
 
-$form.ClientSize = [Drawing.Size]::new(760,670)
 $flutterButton = New-Object Windows.Forms.Button
-$flutterButton.Text = 'HOT RELOAD / FLUTTER'
-$flutterButton.Location = [Drawing.Point]::new(20,615)
-$flutterButton.Size = [Drawing.Size]::new(720,40)
-$flutterButton.BackColor = [Drawing.Color]::FromArgb(20,95,170)
-$flutterButton.ForeColor = [Drawing.Color]::White
-$flutterButton.UseVisualStyleBackColor = $false
-$flutterButton.FlatStyle = 'Flat'
-$flutterButton.Font = [Drawing.Font]::new('Segoe UI',12,[Drawing.FontStyle]::Bold)
 $flutterButton.Add_Click({
     try {
         $panelPath = Join-Path $env:LOCALAPPDATA 'Lapinou\Lapinou-Flutter.ps1'
@@ -1046,11 +870,13 @@ $flutterButton.Add_Click({
 })
 $form.Controls.Add($flutterButton)
 
-# V4.7 : tableau de surveillance independant du gestionnaire de projets existant.
+# V4.8 : tableau de surveillance independant du gestionnaire de projets existant.
 . "$PSScriptRoot\Lapinou-Surveillance.ps1"
 # Signal interprocessus : une seconde invocation demande a la premiere de se montrer.
 $updateCloseEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,(Get-LapinouObjectName 'LapinouCloseForUpdate31'))
 . "$PSScriptRoot\Lapinou-Ollama.ps1"
+Initialize-LapinouTheme
+$form.ResumeLayout($true)
 # LapinouBackgroundUpdates40
 $script:lapinouUpdateWorker=$null
 $script:lapinouUpdateAsync=$null
@@ -1199,6 +1025,20 @@ $timer.Start()
 
 $form.Add_Shown({
     if($Smoke){
+        $previousTheme=$script:desk.Mode
+        $script:desk.Theme.PerformClick()
+        if($previousTheme -eq $script:desk.Mode -or [IO.File]::ReadAllText($script:desk.File) -ne $script:desk.Mode){throw 'Theme'}
+        $script:desk.Theme.PerformClick()
+        if($script:desk.Mode -ne $previousTheme){throw 'Retour theme'}
+        $script:desk.Full.PerformClick()
+        if(!$status.Visible -or $script:desk.Summary.Visible -or $status.Text -notmatch 'DIAGNOSTIC LAPINOU'){throw 'Diagnostic'}
+        $script:desk.Simple.PerformClick()
+        if($status.Visible -or !$script:desk.Summary.Visible -or !$script:desk.Rows.Count){throw 'Synthese'}
+        $form.Size=$form.MinimumSize
+        foreach($button in $script:desk.Buttons){
+            if(!$button.Visible -or !$button.Parent.ClientRectangle.Contains($button.Bounds)){throw ('Hors cadre : '+$button.Text)}
+            if($button.Tag.Role -eq 'Rail' -and $form.Controls.GetChildIndex($button) -gt $form.Controls.GetChildIndex($script:desk.Rail)){throw ('Bouton masque : '+$button.Text)}
+        }
         $projectsButton.PerformClick()
         if(!$script:projectsProbe -or !$script:projectsProbe.WaitForExit(15000) -or $script:projectsProbe.ExitCode -ne 0){throw 'Mes projets en echec'}
         $contextButton.PerformClick()
@@ -1231,6 +1071,7 @@ try {
     [Windows.Forms.Application]::Run($form)
 } finally {
     $activationTimer.Stop(); $activationTimer.Dispose(); $activationEvent.Dispose(); $updateCloseEvent.Dispose(); if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Close()}; $tray.Visible = $false; $tray.Dispose(); $menu.Dispose(); $timer.Dispose()
+    if($script:desk.Icon){$script:desk.Icon.Dispose()}
     $mutex.ReleaseMutex()
     $mutex.Dispose()
 }

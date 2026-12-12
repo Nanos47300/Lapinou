@@ -14,30 +14,44 @@ $registry = Join-Path $folder "projets.json"
 if (Test-Path $registry) {
     $script:projects = @([IO.File]::ReadAllText($registry) | ConvertFrom-Json | ForEach-Object {$_})
 } else {
-    $script:projects = @(
-        [PSCustomObject]@{
-            Name = "CMR47"
-            Path = "$env:USERPROFILE\StudioProjects\Cmr47"
-        }
-    )
+    $script:projects = @()
 }
 
+function Test-ProjectFolder($p) {
+    $p -and ![string]::IsNullOrWhiteSpace([string]$p.Path) -and (Test-Path -LiteralPath $p.Path -PathType Container)
+}
+function Get-ProjectRepo([string]$path) {
+    if (!$path -or !(Test-Path -LiteralPath (Join-Path $path '.git'))) { return }
+    try {
+        $git=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+        $remote=@(Invoke-LapinouTool $git ('-C "{0}" remote get-url origin' -f $path))[0]
+        if ($remote -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$') { $Matches[1] }
+    } catch {}
+}
+function Set-ProjectRepo($p,[string]$repo) {
+    $p | Add-Member -NotePropertyName Repo -NotePropertyValue $repo -Force
+}
+function Add-LocalProject([string]$path) {
+    if (@($script:projects | Where-Object { $_.Path -eq $path }).Count) { return }
+    $repo=Get-ProjectRepo $path
+    if ($repo -and @($script:projects | Where-Object { $_.Repo -eq $repo }).Count) { return }
+    $script:projects += [PSCustomObject]@{Name=(Split-Path $path -Leaf);Path=$path;Repo=[string]$repo}
+}
 function Save-Projects {
     $json = ConvertTo-Json -InputObject @($script:projects) -Depth 10
 
-    if (Test-Path $registry) {
-        Copy-Item $registry "$registry.backup" -Force
-    }
-
-    [IO.File]::WriteAllText(
-        $registry,
-        $json,
-        [Text.UTF8Encoding]::new($false)
-    )
+    [void][IO.Directory]::CreateDirectory($folder)
+    $tmp=Join-Path $folder ('projets-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    try {
+        [IO.File]::WriteAllText($tmp,$json,[Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $registry) {
+            [IO.File]::Replace($tmp,$registry,($registry+'.backup'))
+        } else { [IO.File]::Move($tmp,$registry) }
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V4.7 - Gestion des projets"
+$window.Text = "Lapinou V4.8 - Gestion des projets"
 $window.ClientSize = [Drawing.Size]::new(860,480)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
@@ -47,14 +61,14 @@ $window.MaximizeBox = $false
 $title = New-Object Windows.Forms.Label
 $title.Text = "MES PROJETS"
 $title.Font = [Drawing.Font]::new("Segoe UI",22)
-$title.ForeColor = [Drawing.Color]::Orange
+$title.ForeColor = [Drawing.Color]::FromArgb(96,220,170)
 $title.Location = [Drawing.Point]::new(20,15)
 $title.AutoSize = $true
 $window.Controls.Add($title)
 
 $list = New-Object Windows.Forms.ListBox
 $list.Location = [Drawing.Point]::new(20,75)
-$list.Size = [Drawing.Size]::new(255,320)
+$list.Size = [Drawing.Size]::new(255,280)
 $list.BackColor = [Drawing.Color]::FromArgb(35,40,49)
 $list.ForeColor = [Drawing.Color]::White
 $list.Font = [Drawing.Font]::new("Segoe UI",12)
@@ -62,7 +76,7 @@ $window.Controls.Add($list)
 
 $info = New-Object Windows.Forms.TextBox
 $info.Location = [Drawing.Point]::new(295,75)
-$info.Size = [Drawing.Size]::new(545,320)
+$info.Size = [Drawing.Size]::new(545,280)
 $info.Multiline = $true
 $info.ReadOnly = $true
 $info.ScrollBars = 'Vertical'
@@ -91,8 +105,11 @@ function Refresh-Project {
         ""
     )
 
-    if (!(Test-Path -LiteralPath $p.Path -PathType Container)) {
-        $info.Lines = [string[]]($lines + "Dossier introuvable.")
+    if ($p.Repo) { $lines += "GitHub : $($p.Repo)" }
+    if (!(Test-ProjectFolder $p)) {
+        if ($p.Path) { $lines += "Dossier introuvable. Utiliser Relier / modifier." }
+        else { $lines += "Depot distant sans dossier local. Utiliser Relier / modifier." }
+        $info.Lines = [string[]]$lines
         return
     }
 
@@ -142,15 +159,19 @@ function Refresh-Project {
 }
 
 function Refresh-Projects {
+    $old=Get-SelectedProject
     $list.Items.Clear()
 
     foreach ($p in $script:projects) {
-        [void]$list.Items.Add($p.Name)
+        $label=[string]$p.Name
+        if (!$Smoke -and !(Test-ProjectFolder $p)) { $label += ' [a relier]' }
+        [void]$list.Items.Add($label)
     }
 
     if ($list.Items.Count -gt 0) {
-        $list.SelectedIndex = 0
-    }
+        $index=[array]::IndexOf($script:projects,$old)
+        $list.SelectedIndex = [math]::Max(0,$index)
+    } else { Refresh-Project }
 }
 
 function New-ProjectButton {
@@ -171,6 +192,118 @@ function New-ProjectButton {
     return $b
 }
 
+$relink=New-ProjectButton "Relier / modifier" 20 200 ([Drawing.Color]::FromArgb(96,220,170))
+$relink.Location=[Drawing.Point]::new(20,360)
+$relink.Add_Click({
+    $p=Get-SelectedProject
+    if (!$p) { return }
+    $dlg=New-Object Windows.Forms.Form
+    $dlg.Text='Modifier le projet'
+    $dlg.ClientSize=[Drawing.Size]::new(610,180)
+    $dlg.StartPosition='CenterParent'
+    $name=New-Object Windows.Forms.TextBox
+    $name.Text=$p.Name
+    $name.SetBounds(20,15,570,25)
+    $dir=New-Object Windows.Forms.TextBox
+    $dir.Text=[string]$p.Path
+    $dir.ReadOnly=$true
+    $dir.SetBounds(20,55,445,25)
+    $choose=New-Object Windows.Forms.Button
+    $choose.Text='Parcourir'
+    $choose.SetBounds(475,55,115,28)
+    $choose.Add_Click({
+        $picker=New-Object Windows.Forms.FolderBrowserDialog
+        try {
+            if ($dir.Text -and (Test-Path -LiteralPath $dir.Text -PathType Container)) { $picker.SelectedPath=$dir.Text }
+            if ($picker.ShowDialog($dlg) -eq 'OK') { $dir.Text=$picker.SelectedPath }
+        } finally { $picker.Dispose() }
+    })
+    $ok=New-Object Windows.Forms.Button
+    $ok.Text='Enregistrer'
+    $ok.SetBounds(20,105,200,40)
+    $ok.Add_Click({
+        try {
+            if ([string]::IsNullOrWhiteSpace($name.Text)) { throw 'Nom obligatoire.' }
+            $newPath=$dir.Text
+            if ($newPath -ne $p.Path) {
+                if (!(Test-Path -LiteralPath $newPath -PathType Container)) { throw 'Dossier introuvable.' }
+                if (@($script:projects | Where-Object { $_ -ne $p -and $_.Path -eq $newPath }).Count) { throw 'Ce dossier est deja associe.' }
+                $newRepo=Get-ProjectRepo $newPath
+                if ($p.Repo -and $p.Repo -ne $newRepo) { throw 'Le depot GitHub ne correspond pas au projet enregistre.' }
+                if ($p.Commands) {
+                    if ([Windows.Forms.MessageBox]::Show('Le dossier change. Effacer les commandes enregistrees par securite ?','Lapinou','YesNo','Warning') -ne 'Yes') { return }
+                    $p.Commands=$null
+                }
+                $p.Path=$newPath
+                Set-ProjectRepo $p ([string]$newRepo)
+            }
+            $p.Name=$name.Text.Trim()
+            Save-Projects
+            Refresh-Projects
+            $dlg.Close()
+        } catch { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message) }
+    })
+    $dlg.Controls.AddRange(@($name,$dir,$choose,$ok))
+    try { [void]$dlg.ShowDialog($window) } finally { $dlg.Dispose() }
+})
+$remove=New-ProjectButton "Retirer" 235 185 ([Drawing.Color]::Gainsboro)
+$remove.Location=[Drawing.Point]::new(235,360)
+$remove.Add_Click({
+    $p=Get-SelectedProject
+    if (!$p) { return }
+    if ([Windows.Forms.MessageBox]::Show('Retirer de la liste ? Aucun fichier ne sera supprime.','Lapinou','YesNo','Question') -eq 'Yes') {
+        $script:projects=@($script:projects | Where-Object { $_ -ne $p })
+        Save-Projects
+        Refresh-Projects
+    }
+})
+$discover=New-ProjectButton "Detecter local" 435 185 ([Drawing.Color]::Gainsboro)
+$discover.Location=[Drawing.Point]::new(435,360)
+$discover.Add_Click({
+    try {
+        $picker=New-Object Windows.Forms.FolderBrowserDialog
+        try {
+            $picker.Description='Choisir un dossier parent de projets (analyse sur deux niveaux)'
+            if ($picker.ShowDialog($window) -ne 'OK') { return }
+            $root=$picker.SelectedPath
+        } finally { $picker.Dispose() }
+        $dirs=@(Get-Item -LiteralPath $root)
+        $first=@(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object { !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Select-Object -First 100)
+        $dirs+= $first
+        foreach ($d in $first) {
+            if ($d.Name -in @('.git','node_modules','build','AppData','.gradle','.dart_tool')) { continue }
+            $dirs+=@(Get-ChildItem -LiteralPath $d.FullName -Directory -ErrorAction SilentlyContinue | Where-Object { !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Select-Object -First 50)
+            if ($dirs.Count -ge 500) { break }
+        }
+        foreach ($d in ($dirs | Select-Object -First 500)) {
+            if ($d.Name -in @('.git','node_modules','build','AppData','.gradle','.dart_tool')) { continue }
+            foreach ($marker in @('.git','pubspec.yaml','package.json','firebase.json','pyproject.toml')) {
+                if (Test-Path -LiteralPath (Join-Path $d.FullName $marker)) { Add-LocalProject $d.FullName; break }
+            }
+        }
+        Save-Projects
+        Refresh-Projects
+    } catch { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message) }
+})
+$github=New-ProjectButton "Detecter GitHub" 635 205 ([Drawing.Color]::Gainsboro)
+$github.Location=[Drawing.Point]::new(635,360)
+$github.Add_Click({
+    try {
+        $gh=(Get-Command gh.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $repos=(@(Invoke-LapinouTool $gh 'repo list --limit 100 --json name,nameWithOwner,isArchived' 15000) -join "`n") | ConvertFrom-Json
+        foreach ($p in $script:projects) {
+            if (!$p.Repo -and (Test-ProjectFolder $p)) { Set-ProjectRepo $p ([string](Get-ProjectRepo $p.Path)) }
+        }
+        foreach ($r in $repos) {
+            if ($r.isArchived -or $r.nameWithOwner -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { continue }
+            if (@($script:projects | Where-Object { $_.Repo -eq $r.nameWithOwner }).Count) { continue }
+            $script:projects += [PSCustomObject]@{Name=$r.name;Path='';Repo=$r.nameWithOwner}
+        }
+        Save-Projects
+        Refresh-Projects
+        if (@($repos).Count -ge 100) { [void][Windows.Forms.MessageBox]::Show('Liste limitee aux 100 premiers depots.') }
+    } catch { [void][Windows.Forms.MessageBox]::Show('Detection GitHub impossible. Verifier GitHub CLI et sa connexion. '+$_.Exception.Message) }
+})
 $add = New-ProjectButton "Ajouter un projet" 20 200 ([Drawing.Color]::Orange)
 
 $add.Add_Click({
@@ -194,6 +327,7 @@ $add.Add_Click({
             $script:projects += [PSCustomObject]@{
                 Name = Split-Path $path -Leaf
                 Path = $path
+                Repo = [string](Get-ProjectRepo $path)
             }
 
             Save-Projects
@@ -213,7 +347,7 @@ $open = New-ProjectButton "Ouvrir dossier" 235 185 ([Drawing.Color]::Gainsboro)
 
 $open.Add_Click({
     $p = Get-SelectedProject
-    if ($p -and (Test-Path -LiteralPath $p.Path)) {
+    if ((Test-ProjectFolder $p)) {
         Invoke-Item -LiteralPath $p.Path
     }
 })
@@ -222,7 +356,7 @@ $terminal = New-ProjectButton "Terminal" 435 185 ([Drawing.Color]::Gainsboro)
 
 $terminal.Add_Click({
     $p = Get-SelectedProject
-    if ($p -and (Test-Path -LiteralPath $p.Path)) {
+    if ((Test-ProjectFolder $p)) {
         Start-Process powershell.exe `
             -ArgumentList "-NoLogo -NoProfile" `
             -WorkingDirectory $p.Path
@@ -251,7 +385,7 @@ function Edit-ProjectCommand {
         return
     }
 
-    if (!(Test-Path -LiteralPath $p.Path -PathType Container)) {
+    if (!(Test-ProjectFolder $p)) {
         [void][Windows.Forms.MessageBox]::Show(
             "Dossier du projet introuvable."
         )
@@ -529,13 +663,9 @@ $actionsButton.Add_Click({
         $p = Get-SelectedProject
         if (!$p) { return }
 
-        $remote=Invoke-LapinouTool (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source ('-C "{0}" remote get-url origin' -f $p.Path)
-
-        if ($remote -notmatch '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$') {
-            throw "Depot GitHub non reconnu."
-        }
-
-        $repo = $Matches[1]
+        $repo=[string]$p.Repo
+        if (Test-ProjectFolder $p) { $repo=[string](Get-ProjectRepo $p.Path) }
+        if ($repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Depot GitHub non reconnu.' }
         $path = "$env:LOCALAPPDATA\Lapinou\Lapinou-Actions.ps1"
 
         (Start-LapinouScript $path ('-Repo "{0}"' -f $repo)).Dispose()
@@ -560,7 +690,7 @@ $serverButton.Add_Click({
         $p = Get-SelectedProject
         if (!$p) { return }
 
-        if (!(Test-Path -LiteralPath $p.Path -PathType Container)) {
+        if (!(Test-ProjectFolder $p)) {
             throw "Dossier projet introuvable."
         }
 
@@ -598,11 +728,67 @@ $publishButton.Add_Click({
     Edit-ProjectCommand -Execute -Category "Publication"
 })
 
+# Reuse the dashboard preference, without changing the saved project list.
+$day=$false
+try{$day=[IO.File]::ReadAllText((Join-Path $folder 'theme.txt')).Trim() -eq 'Jour'}catch{}
+function Get-ProjectColor($night,$light){
+    if($day){return [Drawing.ColorTranslator]::FromHtml($light)}
+    [Drawing.ColorTranslator]::FromHtml($night)
+}
+$window.BackColor=Get-ProjectColor '#101826' '#EDF1F6'
+$window.ForeColor=Get-ProjectColor '#F5F7FC' '#192940'
+$title.Text='Mes projets'
+$title.Font=[Drawing.Font]::new('Segoe UI Semibold',21)
+$title.ForeColor=$window.ForeColor
+$window.ClientSize=[Drawing.Size]::new(860,594)
+$info.SetBounds(295,66,545,232)
+$list.SetBounds(20,66,255,232)
+$list.IntegralHeight=$false
+$list.Height=$info.Height
+$list.HorizontalScrollbar=$true
+foreach($box in $list,$info){
+    $box.BackColor=Get-ProjectColor '#1B293D' '#FFFFFF'
+    $box.ForeColor=$window.ForeColor
+    $box.BorderStyle='None'
+}
+$list.Font=[Drawing.Font]::new('Segoe UI',11)
+$buttons=@($add,$relink,$remove,$refresh,$open,$terminal,$discover,$github,
+           $configure,$execute,$actionsButton,$serverButton,$compileButton,$publishButton)
+$labels=@('Ajouter un projet','Relier / modifier','Retirer de la liste','Actualiser',
+    'Ouvrir le dossier','Terminal','Dossiers locaux','Importer de GitHub',
+    'Configurer les commandes',([regex]::Unescape('Ex\u00e9cuter une commande')),'Suivre GitHub Actions',
+    ([regex]::Unescape('G\u00e9rer le serveur local')),'Compiler le projet','Publier le projet')
+for($i=0;$i -lt $buttons.Count;$i++){
+    $b=$buttons[$i]
+    $b.Text=$labels[$i]
+    $b.Font=[Drawing.Font]::new('Segoe UI Semibold',10)
+    $b.FlatAppearance.BorderSize=0
+    $b.Cursor='Hand'
+    $b.TabIndex=$i+1
+    $b.BackColor=$list.BackColor
+    $b.ForeColor=$window.ForeColor
+    if($i -lt 8){
+        $b.SetBounds(20+208*($i%4),318+51*[int][math]::Floor($i/4),196,41)
+    }else{
+        $b.SetBounds(20+416*($i%2),432+51*[int][math]::Floor(($i-8)/2),404,41)
+    }
+}
+$add.BackColor=[Drawing.ColorTranslator]::FromHtml('#FFAE6B')
+$add.ForeColor=[Drawing.ColorTranslator]::FromHtml('#101826')
+$remove.ForeColor=Get-ProjectColor '#FF909B' '#B42F47'
+$publishButton.ForeColor=Get-ProjectColor '#FFB170' '#A64709'
+
 $list.Add_SelectedIndexChanged({ Refresh-Project })
 
 Refresh-Projects
 if($Smoke){
     if($list.Items.Count -ne 2 -or $list.Items[1] -ne 'Projet B'){throw 'Liste projets incorrecte'}
+    if(Test-ProjectFolder ([PSCustomObject]@{Path=''})){throw 'Depot distant considere local'}
+    $list.SelectedIndex=1
+    Refresh-Projects
+    if($list.SelectedIndex -ne 1){throw 'Selection perdue'}
+    if(!$relink -or !$discover -or !$github -or !$remove){throw 'Commandes de gestion absentes'}
+    foreach($btn in $buttons){if(!$window.ClientRectangle.Contains($btn.Bounds)){throw $btn.Text}}
     $window.Opacity=0
     $window.ShowInTaskbar=$false
     $window.Add_Shown({$window.Close()})
