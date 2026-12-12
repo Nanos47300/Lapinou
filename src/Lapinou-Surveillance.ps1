@@ -99,7 +99,7 @@ function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.6 - Surveillance multiprojet';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,460)
+    $script:dashboard.Text='Lapinou V4.8 - Surveillance multiprojet';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,460)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
@@ -139,9 +139,6 @@ function Open-LapinouDashboard {
     $script:dashboard.Add_FormClosed({if($script:monitorTimer){$script:monitorTimer.Stop();$script:monitorTimer.Dispose();$script:monitorTimer=$null};$script:dashboard=$null})
     Refresh-MonitorProjects;$script:monitorTimer.Start();$script:dashboard.Show($form)
 }
-$form.ClientSize=[Drawing.Size]::new(760,720)
 $monitorButton=New-Object Windows.Forms.Button
-$monitorButton.Text='SURVEILLANCE MULTIPROJET';$monitorButton.SetBounds(20,665,720,40)
-$monitorButton.BackColor=[Drawing.Color]::FromArgb(20,95,170);$monitorButton.ForeColor=[Drawing.Color]::White;$monitorButton.UseVisualStyleBackColor=$false;$monitorButton.FlatStyle='Flat';$monitorButton.Font=[Drawing.Font]::new('Segoe UI',12,[Drawing.FontStyle]::Bold)
 $monitorButton.Add_Click({try{Open-LapinouDashboard}catch{Show-MonitorError $_.Exception.Message}})
 $form.Controls.Add($monitorButton)

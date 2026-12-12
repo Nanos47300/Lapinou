@@ -434,15 +434,6 @@ function Show-LapinouAi {
 $lightOllama.Cursor=[Windows.Forms.Cursors]::Hand
 $lightOllama.Add_Click({Show-LapinouAi})
 $contextButton=New-Object Windows.Forms.Button
-# LapinouHeader452
-$title.Font=[Drawing.Font]::new("Segoe UI",20)
-$title.Location=[Drawing.Point]::new(20,5)
-$contextButton.SetBounds(20,43,285,26)
-$contextButton.Font=[Drawing.Font]::new("Segoe UI",9,[Drawing.FontStyle]::Bold)
-$contextButton.Text='MODE '+(Get-LapinouContext).ToUpperInvariant()
-$contextButton.BackColor=[Drawing.Color]::DimGray
-$contextButton.ForeColor=[Drawing.Color]::White
-$contextButton.UseVisualStyleBackColor=$false
 $contextButton.Add_Click({
     try{
         $nextContext=if((Get-LapinouContext) -eq 'Web'){'Android'}else{'Web'}

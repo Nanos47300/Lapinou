@@ -4,7 +4,7 @@ if(!$Destination){$Destination=Join-Path $PSScriptRoot "..\dist"}
 $ErrorActionPreference='Stop'
 $files=@('Lapinou.ps1','Lapinou-Interface.ps1','Lapinou-Moteur.ps1','Lapinou-Processus.ps1',
     'Lapinou-Surveillance.ps1','Lapinou-Ollama.ps1','Lapinou-Projets.ps1','Lapinou-Commandes.ps1',
-    'Lapinou-Flutter.ps1','Lapinou-Actions.ps1','Lapinou-MiseAJour.ps1','Lapinou-Serveurs.ps1')
+    'Lapinou-Flutter.ps1','Lapinou-Actions.ps1','Lapinou-MiseAJour.ps1','Lapinou-Serveurs.ps1','Lapinou-Theme.ps1')
 function Read-Source([string]$path){
     $s=[IO.File]::ReadAllText($path).Replace("`r`n","`n")
     if($s -match '[^\x00-\x7F]'){throw "Source non ASCII, encoder pour PowerShell 5.1 : $path"}
@@ -26,6 +26,6 @@ try{$hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetByt
 $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Installer.ps1')).Replace("`r`n","`n")
 $scriptText=$template.Replace('@@BUNDLE@@',$data).Replace('@@SHA256@@',$hash)
 $null=New-Item -ItemType Directory -Force -Path $Destination
-$file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.7-Installation.ps1'
+$file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.8-Installation.ps1'
 [IO.File]::WriteAllText($file,$scriptText,[Text.UTF8Encoding]::new($true))
 $file

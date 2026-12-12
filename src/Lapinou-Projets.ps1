@@ -51,7 +51,7 @@ function Save-Projects {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou - Gestion des projets (candidate V4.8)"
+$window.Text = "Lapinou V4.8 - Gestion des projets"
 $window.ClientSize = [Drawing.Size]::new(860,480)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
@@ -728,6 +728,56 @@ $publishButton.Add_Click({
     Edit-ProjectCommand -Execute -Category "Publication"
 })
 
+# Reuse the dashboard preference, without changing the saved project list.
+$day=$false
+try{$day=[IO.File]::ReadAllText((Join-Path $folder 'theme.txt')).Trim() -eq 'Jour'}catch{}
+function Get-ProjectColor($night,$light){
+    if($day){return [Drawing.ColorTranslator]::FromHtml($light)}
+    [Drawing.ColorTranslator]::FromHtml($night)
+}
+$window.BackColor=Get-ProjectColor '#101826' '#EDF1F6'
+$window.ForeColor=Get-ProjectColor '#F5F7FC' '#192940'
+$title.Text='Mes projets'
+$title.Font=[Drawing.Font]::new('Segoe UI Semibold',21)
+$title.ForeColor=$window.ForeColor
+$window.ClientSize=[Drawing.Size]::new(860,594)
+$info.SetBounds(295,66,545,232)
+$list.SetBounds(20,66,255,232)
+$list.IntegralHeight=$false
+$list.Height=$info.Height
+$list.HorizontalScrollbar=$true
+foreach($box in $list,$info){
+    $box.BackColor=Get-ProjectColor '#1B293D' '#FFFFFF'
+    $box.ForeColor=$window.ForeColor
+    $box.BorderStyle='None'
+}
+$list.Font=[Drawing.Font]::new('Segoe UI',11)
+$buttons=@($add,$relink,$remove,$refresh,$open,$terminal,$discover,$github,
+           $configure,$execute,$actionsButton,$serverButton,$compileButton,$publishButton)
+$labels=@('Ajouter un projet','Relier / modifier','Retirer de la liste','Actualiser',
+    'Ouvrir le dossier','Terminal','Dossiers locaux','Importer de GitHub',
+    'Configurer les commandes',([regex]::Unescape('Ex\u00e9cuter une commande')),'Suivre GitHub Actions',
+    ([regex]::Unescape('G\u00e9rer le serveur local')),'Compiler le projet','Publier le projet')
+for($i=0;$i -lt $buttons.Count;$i++){
+    $b=$buttons[$i]
+    $b.Text=$labels[$i]
+    $b.Font=[Drawing.Font]::new('Segoe UI Semibold',10)
+    $b.FlatAppearance.BorderSize=0
+    $b.Cursor='Hand'
+    $b.TabIndex=$i+1
+    $b.BackColor=$list.BackColor
+    $b.ForeColor=$window.ForeColor
+    if($i -lt 8){
+        $b.SetBounds(20+208*($i%4),318+51*[int][math]::Floor($i/4),196,41)
+    }else{
+        $b.SetBounds(20+416*($i%2),432+51*[int][math]::Floor(($i-8)/2),404,41)
+    }
+}
+$add.BackColor=[Drawing.ColorTranslator]::FromHtml('#FFAE6B')
+$add.ForeColor=[Drawing.ColorTranslator]::FromHtml('#101826')
+$remove.ForeColor=Get-ProjectColor '#FF909B' '#B42F47'
+$publishButton.ForeColor=Get-ProjectColor '#FFB170' '#A64709'
+
 $list.Add_SelectedIndexChanged({ Refresh-Project })
 
 Refresh-Projects
@@ -738,6 +788,7 @@ if($Smoke){
     Refresh-Projects
     if($list.SelectedIndex -ne 1){throw 'Selection perdue'}
     if(!$relink -or !$discover -or !$github -or !$remove){throw 'Commandes de gestion absentes'}
+    foreach($btn in $buttons){if(!$window.ClientRectangle.Contains($btn.Bounds)){throw $btn.Text}}
     $window.Opacity=0
     $window.ShowInTaskbar=$false
     $window.Add_Shown({$window.Close()})
