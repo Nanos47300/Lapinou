@@ -7,10 +7,26 @@ on:
   pull_request:
     paths:
       - 'installateurs/**'
+      - 'src/**'
+      - 'build/**'
+      - 'tests/**'
+      - '.github/workflows/publier-lapinou.yml'
       - '.github/workflows/test-lapinou.yml'
 permissions:
   contents: read
 jobs:
+  integration47:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Installation, interface, reparation et retour automatique V4.7
+        shell: powershell
+        run: |
+          $file = & .\build\Construire.ps1
+          & .\tests\Windows47.ps1 -Installer $file
   syntaxe:
     runs-on: windows-latest
     steps:
