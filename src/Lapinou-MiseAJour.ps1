@@ -1,0 +1,332 @@
+param([string]$AutoFile,[string]$AutoHash)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$root = Join-Path $env:LOCALAPPDATA 'Lapinou'
+$interface = Join-Path $root 'Lapinou-Interface.ps1'
+$backups = Join-Path $root 'Sauvegardes'
+$downloads = Join-Path $root 'MisesAJour'
+$repoFile = Join-Path $root 'update-repository.txt'
+. "$PSScriptRoot\Lapinou-Processus.ps1"
+$defaultRepo = 'Nanos47300/Lapinou'
+$baseNames = @('Lapinou.ps1','Lapinou-Interface.ps1','Lapinou-Actions.ps1','Lapinou-Commandes.ps1','Lapinou-MiseAJour.ps1','Lapinou-Projets.ps1','Lapinou-Serveurs.ps1')
+$optionalNames = @('Lapinou-Flutter.ps1','Lapinou-Moteur.ps1','Lapinou-Processus.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1')
+$names = $baseNames + $optionalNames
+$null = New-Item -ItemType Directory -Force -Path $backups,$downloads
+$guard = [Threading.Mutex]::new($false,'Local\LapinouUpdater')
+$locked = $false
+try { $locked = $guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+if (!$locked) { $guard.Dispose(); throw 'Un centre de mises a jour est deja actif. Fermez-le avant de recommencer.' }
+function Get-Version([string]$path) {
+    $s = [IO.File]::ReadAllText($path)
+    if ($s -match '(?m)\$form\.Text\s*=\s*["'']Lapinou V([0-9]+(?:\.[0-9]+){0,3})\b') { return $Matches[1] }
+    throw 'Version de interface non reconnue.'
+}
+function Convert-Version([string]$v) {
+    if($v -match '^\d+$'){$v += '.0'}
+    return [version]$v
+}
+function Test-SyntaxFile([string]$p) {
+    $tokens=$null; $errors=$null
+    $null=[System.Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$errors)
+    if ($errors.Count) { throw ('Syntaxe invalide : '+$p+' : '+(($errors | ForEach-Object Message) -join '; ')) }
+}
+function Get-Lock([string]$name,[int]$timeout) {
+    $m = [Threading.Mutex]::new($false,$name)
+    $ok = $false
+    try { $ok = $m.WaitOne($timeout) } catch [Threading.AbandonedMutexException] { $ok = $true }
+    if (!$ok) { $m.Dispose(); throw ('Fermer la fenetre ou session active : '+$name) }
+    return $m
+}
+function Free-Lock($m) { if ($m) { $m.ReleaseMutex(); $m.Dispose() } }
+function Assert-Closed {
+    $a=$null; $b=$null; $signal=$null
+    try {
+        $b=Get-Lock 'Local\LapinouFlutter28' 0
+        try {$a=Get-Lock 'Local\LapinouInterface' 0} catch {
+            $signal=[Threading.EventWaitHandle]::OpenExisting('Local\LapinouCloseForUpdate31')
+            $script:resumeInterface=$true
+            $null=$signal.Set()
+            $a=Get-Lock 'Local\LapinouInterface' 30000
+        }
+    } finally {if($signal){$signal.Dispose()}; Free-Lock $a; Free-Lock $b}
+}
+function New-Backup([string]$reason) {
+    $v=Get-Version $interface
+    $dir=Join-Path $backups ('V'+$v+'-'+$reason+'-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+    $null=New-Item -ItemType Directory -Path $dir
+    $files=@(Get-ChildItem -LiteralPath $root -Filter '*.ps1' -File | Where-Object {$_.Name -in $names})
+    $files | Copy-Item -Destination $dir
+    foreach($f in $files){
+        $copy=Join-Path $dir $f.Name
+        if((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash){throw ('Sauvegarde non conforme : '+$f.Name)}
+    }
+    return $dir
+}
+function Request-LapinouRestart {
+    # Closing the update panel normally does not require another PowerShell process.
+    if(!$script:resumeInterface){return}
+    $signal=$null
+    if([Threading.EventWaitHandle]::TryOpenExisting('Local\LapinouShowV3',[ref]$signal)){
+        try{$null=$signal.Set()}finally{$signal.Dispose()}
+        return
+    }
+    (Start-LapinouScript $interface).Dispose()
+}
+$form=New-Object Windows.Forms.Form
+$form.Text='Lapinou - Centre de mises a jour V'+(Get-Version $interface)
+$form.ClientSize=[Drawing.Size]::new(740,606)
+$form.StartPosition='CenterScreen'; $form.FormBorderStyle='FixedDialog'; $form.MaximizeBox=$false
+$form.BackColor=[Drawing.Color]::FromArgb(24,27,34); $form.ForeColor=[Drawing.Color]::White
+$title=New-Object Windows.Forms.Label
+$title.SetBounds(18,12,700,34); $title.Font=[Drawing.Font]::new('Segoe UI',20); $title.ForeColor=[Drawing.Color]::Orange
+$title.Text='MISES A JOUR - V'+(Get-Version $interface); $form.Controls.Add($title)
+$label=New-Object Windows.Forms.Label
+$label.SetBounds(18,56,700,24); $label.Text='Depot GitHub de distribution (proprietaire/depot) :'; $form.Controls.Add($label)
+$repo=New-Object Windows.Forms.TextBox; $repo.SetBounds(18,82,475,26)
+if(Test-Path -LiteralPath $repoFile){$repo.Text=([IO.File]::ReadAllText($repoFile)).Trim()}
+if([string]::IsNullOrWhiteSpace($repo.Text)){$repo.Text=$defaultRepo}
+$repo.Text=$defaultRepo
+$repo.ReadOnly=$true
+$form.Controls.Add($repo)
+function Button([string]$text,[int]$x,[int]$y,[int]$w) {
+    $b=New-Object Windows.Forms.Button; $b.Text=$text; $b.SetBounds($x,$y,$w,38)
+    $b.BackColor=[Drawing.Color]::FromArgb(20,95,170); $b.ForeColor=[Drawing.Color]::White
+    $b.UseVisualStyleBackColor=$false; $b.FlatStyle='Flat'; $b.Font=[Drawing.Font]::new('Segoe UI',10,[Drawing.FontStyle]::Bold)
+    $form.Controls.Add($b); return $b
+}
+$search=Button 'Rechercher / installer' 505 76 217
+$install=Button 'Installer un fichier .ps1' 18 123 344
+$restore=Button 'Restaurer la selection' 378 123 344
+$info=New-Object Windows.Forms.TextBox; $info.SetBounds(18,174,704,105); $info.Multiline=$true; $info.ReadOnly=$true; $info.ScrollBars='Vertical'
+$info.BackColor=[Drawing.Color]::FromArgb(35,40,49); $info.ForeColor=[Drawing.Color]::White
+$info.Text='Installation locale disponible. Recherche automatique active dans Lapinou. Aucun installateur ne sera lance sans accord.'; $form.Controls.Add($info)
+$statusBox=New-Object Windows.Forms.TextBox
+$statusBox.SetBounds(18,288,704,50);$statusBox.Multiline=$true;$statusBox.ReadOnly=$true
+$statusBox.BackColor=[Drawing.Color]::FromArgb(35,40,49);$statusBox.ForeColor=[Drawing.Color]::White
+$form.Controls.Add($statusBox)
+function Refresh-AutoStatus {
+    try {
+        $p=Join-Path $downloads 'verification-etat.txt'
+        $statusBox.Text=if(Test-Path -LiteralPath $p){[IO.File]::ReadAllText($p)}else{'Verification automatique : en attente du premier controle.'}
+    } catch {}
+}
+$statusTimer=New-Object Windows.Forms.Timer
+$statusTimer.Interval=2000
+$statusTimer.Add_Tick({Refresh-AutoStatus})
+$form.Add_Shown({Refresh-AutoStatus;$statusTimer.Start()})
+$quietFile=Join-Path $root 'update-silent.flag'
+$quiet=New-Object Windows.Forms.CheckBox
+$quiet.SetBounds(18,344,704,28)
+$quiet.Text='Mode silencieux : telecharger sans ouvrir de fenetre (decocher pour reactiver)'
+$quiet.ForeColor=[Drawing.Color]::White
+$quiet.Checked=Test-Path -LiteralPath $quietFile
+$form.Controls.Add($quiet)
+$quiet.Add_CheckedChanged({
+    try {
+        if($quiet.Checked){[IO.File]::WriteAllText($quietFile,'1')}
+        elseif(Test-Path -LiteralPath $quietFile){Remove-Item -LiteralPath $quietFile -Force}
+    } catch {Show-Error $_.Exception.Message}
+})
+$histLabel=New-Object Windows.Forms.Label; $histLabel.SetBounds(18,394,704,22); $histLabel.Text='Historique des sauvegardes locales :'; $form.Controls.Add($histLabel)
+$list=New-Object Windows.Forms.ListBox; $list.SetBounds(18,418,704,125); $list.DisplayMember='Label'; $form.Controls.Add($list)
+$refresh=Button 'Actualiser historique' 18 557 220
+$folder=Button 'Ouvrir sauvegardes' 251 557 220
+$close=Button 'Retour a Lapinou' 484 557 238
+function Show-Error([string]$message) { Write-LapinouWatchLog ("Mise a jour : "+$message); $info.Text=$message; [void][Windows.Forms.MessageBox]::Show($message,'Lapinou','OK','Error') }
+function Refresh-History {
+    $list.Items.Clear()
+    foreach($dir in @(Get-ChildItem -LiteralPath $backups -Directory | Sort-Object LastWriteTime -Descending)) {
+        if($dir.Name -like 'Recuperation-*' -or ($dir.Name -like 'Valide-*' -and !(Test-Path -LiteralPath (Join-Path $dir.FullName 'verified.json')))){continue}
+        $p=Join-Path $dir.FullName 'Lapinou-Interface.ps1'
+        if (!(Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+        try { $v=Get-Version $p } catch { continue }
+        $null=$list.Items.Add([pscustomobject]@{Label=('V'+$v+' | '+$dir.Name);Path=$dir.FullName;Version=$v})
+    }
+}
+function Install-File([string]$p) {
+    if ([IO.Path]::GetExtension($p) -ne '.ps1') { throw 'Un fichier .ps1 est requis.' }
+    Test-SyntaxFile $p
+    if([IO.Path]::GetFileName($p) -notmatch '^(?:auto-[0-9a-f]{12}-|\d{8}-\d{9}-)?Lapinou-V(\d+\.\d+(?:\.\d+){0,2})-Installation\.ps1$'){throw 'Nom installateur incorrect.'}
+    $ver=$Matches[1]
+    if([version]$ver -lt [version](Get-Version $interface)){throw 'Retour de version refuse. Utiliser une sauvegarde locale.'}
+    $hash=(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+    $official=Invoke-RestMethod -Uri ("https://api.github.com/repos/Nanos47300/Lapinou/releases/tags/v"+$ver) -TimeoutSec 15
+    $files=@($official.assets|Where-Object {$_.name -ceq "Lapinou-V$ver-Installation.ps1"})
+    if($official.draft -or $official.prerelease -or $files.Count -ne 1 -or $files[0].digest -ne "sha256:$hash"){throw 'Empreinte officielle absente ou incorrecte.'}
+    $gh=(Get-Command gh.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+    $null=Invoke-LapinouTool $gh ('attestation verify "{0}" --repo Nanos47300/Lapinou --signer-workflow Nanos47300/Lapinou/.github/workflows/publier-lapinou.yml --source-ref refs/heads/main --deny-self-hosted-runners' -f $p) 60000
+    $msg="Installer la mise a jour de Lapinou avec vos droits Windows ?`n`n$p`nSHA256 : $hash`n`nProvenance du workflow officiel et SHA256 verifies."
+    if($AutoFile){$msg += "`n`nNon : activer le mode silencieux (reactivable dans le centre)."}
+    if ([Windows.Forms.MessageBox]::Show($msg,'Confirmer installation','YesNo','Warning') -ne 'Yes') {
+        if($AutoFile){
+            try {
+                [IO.File]::WriteAllText((Join-Path $root 'update-silent.flag'),'1')
+                $quiet.Checked=$true
+            } catch {Show-Error $_.Exception.Message}
+        }
+        return
+    }
+    # The installer closes the UI only after validating the complete payload.
+    $before=Get-Version $interface
+    $saved=$backups # transaction geree par l'installateur
+    $log=Join-Path $downloads ('installation-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+    $form.Enabled=$false
+    try {
+        $info.Text='Installation en cours. Sauvegarde : '+$saved; $form.Refresh()
+        # Process.Start owns the native process handle, even for fast installers.
+        $psi=New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName=Join-Path $PSHOME 'powershell.exe'
+        $psi.Arguments='-NoProfile -STA -ExecutionPolicy Bypass -File "{0}"' -f $p
+        $psi.UseShellExecute=$false
+        $psi.CreateNoWindow=$true
+        $psi.RedirectStandardOutput=$true
+        $psi.RedirectStandardError=$true
+        $proc=New-Object Diagnostics.Process
+        $proc.StartInfo=$psi
+        try {
+            $readLock=[IO.File]::Open($p,'Open','Read','Read')
+        try {
+            if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $hash){throw 'Installateur modifie.'}
+            if(!$proc.Start()){throw 'Impossible de lancer installateur.'}
+            $outTask=$proc.StandardOutput.ReadToEndAsync()
+            $errTask=$proc.StandardError.ReadToEndAsync()
+            $proc.WaitForExit()
+        }finally{$readLock.Dispose()}
+            $exitCode=$proc.ExitCode
+            $outText=if($outTask.Wait(5000)){$outTask.Result}else{'Sortie incomplete (flux encore ouvert).'}
+            $errText=if($errTask.Wait(5000)){$errTask.Result}else{'Sortie erreur incomplete (flux encore ouvert).'}
+            [IO.File]::WriteAllText(($log+'.log'),$outText)
+            [IO.File]::WriteAllText(($log+'.err'),$errText)
+        } finally {$proc.Dispose()}
+        $v=Get-Version $interface
+        if($exitCode -ne 0){throw "Installateur en erreur ($exitCode). Version sur disque : V$v. Journaux : $log.log et $log.err. Sauvegarde : $saved"}
+        Test-SyntaxFile $interface
+        Test-SyntaxFile (Join-Path $root 'Lapinou-MiseAJour.ps1')
+        $expected=$null
+        if([IO.Path]::GetFileName($p) -match 'Lapinou-V(\d+(?:\.\d+){0,3})-Installation(?: \(\d+\))?\.ps1$'){$expected=$Matches[1]}
+        if($expected -and (Convert-Version $v) -ne (Convert-Version $expected)){throw "Code 0 mais version attendue V$expected, version sur disque V$v. Ne pas relancer sans verifier les journaux : $log.log et $log.err."}
+        $result=if($v -eq $before){'Installateur termine (code 0), version inchangee.'}else{'Installation terminee (code 0).'}
+        [void][Windows.Forms.MessageBox]::Show("$result`nVersion avant : V$before`nVersion sur disque : V$v`nJournal : $log.log",'Lapinou')
+        $form.Close()
+    } finally { if(!$form.IsDisposed){$form.Enabled=$true; if($form.Visible){Refresh-History}} }
+}
+$install.Add_Click({
+    try {
+        $dialog=New-Object Windows.Forms.OpenFileDialog; $dialog.Title='Choisir un installateur Lapinou de confiance'; $dialog.Filter='Installateurs PowerShell (*.ps1)|*.ps1'; $dialog.InitialDirectory=Join-Path $env:USERPROFILE 'Downloads'; if($script:lastDownloaded){$dialog.InitialDirectory=$downloads;$dialog.FileName=$script:lastDownloaded}
+        try { if($dialog.ShowDialog($form) -eq 'OK'){Install-File $dialog.FileName} } finally {$dialog.Dispose()}
+    } catch { Show-Error $_.Exception.Message }
+})
+$restore.Add_Click({
+    $a=$null; $b=$null; $saved=$null; $started=$false
+    try {
+        $item=$list.SelectedItem; if(!$item){throw 'Choisir une sauvegarde dans historique.'}
+        if((Convert-Version $item.Version) -gt (Convert-Version (Get-Version $interface))){throw 'Sauvegarde plus recente : utiliser le gestionnaire de cette version.'}
+        $required=@($baseNames); if((Convert-Version $item.Version) -ge [version]'4.7'){$required+=$optionalNames}; if((Convert-Version $item.Version) -ge [version]'2.8'){$required+= 'Lapinou-Flutter.ps1'}
+        if($item.Path -like '*\Valide-*'){
+            $verified=Get-Content -LiteralPath (Join-Path $item.Path 'verified.json') -Raw | ConvertFrom-Json
+            foreach($n in $names){
+                $candidate=Join-Path $item.Path $n
+                if((Test-Path -LiteralPath $candidate) -and (Get-FileHash -LiteralPath $candidate).Hash -ne $verified.$n){throw "Sauvegarde modifiee : $n"}
+            }
+        }
+        foreach($n in $required){$p=Join-Path $item.Path $n; if(!(Test-Path -LiteralPath $p -PathType Leaf)){throw ('Sauvegarde incomplete : '+$n)}; Test-SyntaxFile $p}
+        if([Windows.Forms.MessageBox]::Show(('Restaurer V'+$item.Version+' ? Les scripts actuels seront sauvegardes. Les projets et configurations ne sont pas modifies.'),'Restaurer','YesNo','Warning') -ne 'Yes'){return}
+        Assert-Closed
+        $b=Get-Lock 'Local\LapinouFlutter28' 0; $a=Get-Lock 'Local\LapinouInterface' 5000
+        $script:resumeInterface=$true
+        $saved=New-Backup 'avant-restauration'; $started=$true
+        foreach($n in $names){
+            $from=Join-Path $item.Path $n; $to=Join-Path $root $n
+            if(Test-Path -LiteralPath $from -PathType Leaf){Test-SyntaxFile $from; Copy-Item -LiteralPath $from -Destination $to -Force}
+            elseif(($optionalNames -contains $n) -and (Test-Path -LiteralPath $to)){Remove-Item -LiteralPath $to -Force}
+        }
+        $started=$false
+        [void][Windows.Forms.MessageBox]::Show(('Version restauree : V'+(Get-Version $interface)+"`nRelance de Lapinou."),'Lapinou')
+        $form.Close()
+    } catch {
+        $message=$_.Exception.Message
+        if($started -and $saved){
+            try{foreach($n in $names){$from=Join-Path $saved $n;$to=Join-Path $root $n;if(Test-Path -LiteralPath $from){Copy-Item -LiteralPath $from -Destination $to -Force}elseif(Test-Path -LiteralPath $to){Remove-Item -LiteralPath $to -Force}};$message+=' | Scripts precedents retablis.'}
+            catch{$message+=' | Restauration incomplete. Sauvegarde : '+$saved}
+        }
+        Show-Error $message
+    } finally {Free-Lock $b;Free-Lock $a}
+})
+function Search-LapinouRelease([bool]$interactive) {
+    try {
+        $slug=$repo.Text.Trim()
+        if([string]::IsNullOrWhiteSpace($slug)){$slug=$defaultRepo;$repo.Text=$slug}
+        if($slug -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+$' -or ($slug.Split('/')[1] -in @('.','..'))){throw 'Configurer le nom exact du depot GitHub Lapinou (proprietaire/depot).'}
+        if($slug -cne $defaultRepo){throw 'Depot non officiel.'}
+        $form.Enabled=$false; $info.Text='Recherche de la derniere release publique...'; $form.Refresh()
+        try {
+            [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            try {
+                $release=Invoke-RestMethod -Uri ('https://api.github.com/repos/'+$slug+'/releases/latest') -Headers @{'User-Agent'='Lapinou-4.7';'Accept'='application/vnd.github+json'} -TimeoutSec 15
+            } catch {
+                if($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404){
+                    $info.Text='Aucune version publique trouvee, ou depot inaccessible : '+$slug+'. Verifier les Releases sur GitHub.'
+                    return
+                }
+                throw
+            }
+            $tag=[string]$release.tag_name
+            if($tag -notmatch '^v?(\d+(?:\.\d+){0,3})$'){throw ('Version distante non reconnue : '+$tag)}
+            $remote=Convert-Version $Matches[1];$local=Convert-Version (Get-Version $interface)
+            if($remote -le $local){$info.Text="Version installee : $local`r`nDerniere release : $tag`r`nAucune mise a jour plus recente.";return}
+            $versionName=$tag -replace '^[vV]',''
+            $expectedName='Lapinou-V'+$versionName+'-Installation.ps1'
+            $assets=@($release.assets | Where-Object {$_.name -eq $expectedName})
+            $info.Text="Version installee : $local`r`nVersion disponible : $tag`r`n"+[string]$release.body
+            if($assets.Count -ne 1){throw ('La release doit fournir le fichier '+$expectedName+'. Consulter GitHub.')}
+            if(!$interactive){$info.AppendText("`r`n`r`nMise a jour disponible. Cliquez sur Rechercher en ligne pour la telecharger et installer.");return}
+            $asset=$assets[0];$url=[uri]$asset.browser_download_url
+            if($url.Scheme -ne 'https' -or $url.Host -ne 'github.com' -or !$url.IsDefaultPort -or $url.AbsolutePath -cne ('/'+$slug+'/releases/download/'+$tag+'/'+$expectedName)){throw 'URL de telechargement inattendue.'}
+            if($asset.size -le 0 -or $asset.size -gt 20971520){throw 'Taille installateur inattendue.'}
+            if([string]$asset.digest -notmatch '^sha256:[a-fA-F0-9]{64}$'){throw 'SHA256 absent.'}
+            if([string]$asset.digest -match '^sha256:([a-fA-F0-9]{64})$'){
+                $cacheHash=$Matches[1]
+                $cached=Join-Path $downloads ('auto-'+$cacheHash.Substring(0,12)+'-'+$asset.name)
+                if((Test-Path -LiteralPath $cached -PathType Leaf) -and (Get-Item -LiteralPath $cached).Length -eq $asset.size -and (Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash -eq $cacheHash){
+                    $script:lastDownloaded=$cached
+                    $info.Text='Mise a jour deja telechargee et verifiee. Confirmation requise.'
+                    Install-File $cached
+                    return
+                }
+            }
+            if([Windows.Forms.MessageBox]::Show("Telecharger $($asset.name) depuis $slug ? Une confirmation distincte sera demandee avant execution.",'Lapinou','YesNo','Question') -ne 'Yes'){return}
+            $target=$cached
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $url.AbsoluteUri -OutFile $target -TimeoutSec 60
+                if((Get-Item -LiteralPath $target).Length -ne $asset.size){throw 'Taille telechargee incorrecte.'}
+                if([string]$asset.digest -match '^sha256:([a-fA-F0-9]{64})$'){if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $Matches[1]){throw 'SHA256 incorrect.'}}
+                Test-SyntaxFile $target
+            } catch {if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force};throw}
+            $script:lastDownloaded=$target
+            $info.Text="Telecharge : $target`r`nConfirmation requise avant execution."
+            Install-File $target
+        } finally {$form.Enabled=$true}
+    } catch {if($interactive){Show-Error $_.Exception.Message}else{$info.Text='Recherche automatique : '+$_.Exception.Message}}
+}
+$search.Add_Click({Search-LapinouRelease $true})
+$autoCheck=New-Object Windows.Forms.Timer
+$autoCheck.Interval=500
+$autoCheck.Add_Tick({$autoCheck.Stop(); Search-LapinouRelease $false})
+$form.Add_Shown({
+    if(!$AutoFile){$autoCheck.Start();return}
+    if(Test-Path -LiteralPath (Join-Path $root 'update-silent.flag')){$form.Close();return}
+    try {
+        $full=[IO.Path]::GetFullPath($AutoFile)
+        $prefix=[IO.Path]::GetFullPath($downloads).TrimEnd([char]92)+[char]92
+        if(!$full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Fichier automatique hors du dossier autorise.'}
+        if($AutoHash -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash -ne $AutoHash){throw 'Empreinte du fichier automatique incorrecte.'}
+        $script:lastDownloaded=$full
+        $info.Text='Mise a jour telechargee. Oui : installer. Non : passer en mode silencieux.'
+        Install-File $full
+    } catch {Show-Error $_.Exception.Message}
+    if(!$form.IsDisposed -and $form.Visible){$form.Close()}
+})
+$refresh.Add_Click({Refresh-History});$folder.Add_Click({Invoke-Item -LiteralPath $backups});$close.Add_Click({$form.Close()})
+try {Refresh-History;[void]$form.ShowDialog()}
+finally {$statusTimer.Stop();$statusTimer.Dispose();$autoCheck.Stop();$autoCheck.Dispose();$guard.ReleaseMutex();$guard.Dispose(); try {Request-LapinouRestart} catch {[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Relance Lapinou','OK','Warning')}}

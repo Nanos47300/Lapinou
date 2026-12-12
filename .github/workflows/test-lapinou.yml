@@ -1,18 +1,50 @@
 name: Tester Lapinou Windows
 on:
+  workflow_call:
+  workflow_dispatch:
   push:
-    branches: [lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
+    branches: [stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
   pull_request:
     paths:
       - 'installateurs/**'
+      - 'src/**'
+      - 'build/**'
+      - 'tests/**'
+      - '.github/workflows/publier-lapinou.yml'
       - '.github/workflows/test-lapinou.yml'
 permissions:
   contents: read
 jobs:
+  integration47:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Installation, interface, reparation et retour automatique V4.7
+        shell: powershell
+        run: |
+          $file = & .\build\Construire.ps1
+          & .\tests\Windows47.ps1 -Installer $file
   syntaxe:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verifier le dernier installateur
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $latest = Get-ChildItem installateurs -File -Filter 'Lapinou-V*-Installation.ps1' |
+            Where-Object { $_.Name -match '^Lapinou-V[0-9]+(\.[0-9]+)+-Installation\.ps1$' } |
+            Sort-Object { [version]($_.Name -replace '^Lapinou-V','' -replace '-Installation\.ps1$','') } |
+            Select-Object -Last 1
+          if (!$latest) { throw 'Aucun installateur valide' }
+          $tokens = $null; $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($latest.FullName,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw (($errors | ForEach-Object Message) -join '; ') }
+          $suite = Get-Content .github/workflows/test-lapinou.yml -Raw
+          if (!$suite.Contains($latest.Name)) { throw ('Tests specifiques absents : ' + $latest.Name) }
       - name: Syntaxe PowerShell 5.1 et migration
         shell: powershell
         run: |
