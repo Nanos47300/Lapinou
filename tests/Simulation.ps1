@@ -15,11 +15,14 @@ $null=New-Item -ItemType Directory -Path $tool -Force
 function Get-LocalConfig { [pscustomobject]@{RepoRoot="$env:USERPROFILE\StudioProjects\Cmr47";StateRoot=$env:LOCALAPPDATA;AutoDebug=$true;AutoRunner=$false} }
 function Open-LocalLock($path){[IO.File]::Open($path,'OpenOrCreate','ReadWrite','None')}
 function Invoke-Cmr47MainSync {Set-Content "$env:LOCALAPPDATA\sync" 'ok'}
-function Resolve-Cmr47Phone {Set-Content "$env:LOCALAPPDATA\usb" 'ok';return ''}
+function Get-CimInstance {return}
+function Invoke-LapinouTool {return 'PACKAGE_NOT_DEBUGGABLE'}
+function Resolve-Cmr47Phone {Set-Content "$env:LOCALAPPDATA\usb" 'ok';return 'phone123'}
 '@ | Set-Content -LiteralPath "$tool\local_common.ps1"
 Run "$root\Lapinou-Moteur.ps1" '-Config fictif -Once'
 Assert ((Test-Path "$temp\sync") -and !(Test-Path "$temp\usb")) 'USB en mode Web'
 Set-Content "$root\work-context.txt" 'Android'
 Run "$root\Lapinou-Moteur.ps1" '-Config fictif -Once'
 Assert (Test-Path "$temp\usb") 'Pas de recherche en mode Android'
+Assert ((Get-Content "$root\surveillance.log" -Raw) -match 'Debug absente ou non debogable') 'Precontrole application absent'
 Write-Host 'OK moteur avec adaptateurs Git et ADB simules'

@@ -45,6 +45,7 @@ function Assert-Closed {
         $b=Get-Lock 'Local\LapinouFlutter28' 0
         try {$a=Get-Lock 'Local\LapinouInterface' 0} catch {
             $signal=[Threading.EventWaitHandle]::OpenExisting('Local\LapinouCloseForUpdate31')
+            $script:resumeInterface=$true
             $null=$signal.Set()
             $a=Get-Lock 'Local\LapinouInterface' 30000
         }
@@ -54,7 +55,7 @@ function New-Backup([string]$reason) {
     $v=Get-Version $interface
     $dir=Join-Path $backups ('V'+$v+'-'+$reason+'-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
     $null=New-Item -ItemType Directory -Path $dir
-    $files=@(Get-ChildItem -LiteralPath $root -Filter '*.ps1' -File)
+    $files=@(Get-ChildItem -LiteralPath $root -Filter '*.ps1' -File | Where-Object {$_.Name -in $names})
     $files | Copy-Item -Destination $dir
     foreach($f in $files){
         $copy=Join-Path $dir $f.Name
@@ -63,72 +64,14 @@ function New-Backup([string]$reason) {
     return $dir
 }
 function Request-LapinouRestart {
-    $payload={
-$ErrorActionPreference='Stop'
-$root=Join-Path $env:LOCALAPPDATA 'Lapinou'
-$interface=Join-Path $root 'Lapinou-Interface.ps1'
-$logs=Join-Path $root 'MisesAJour'
-$null=New-Item -ItemType Directory -Force -Path $logs
-$log=Join-Path $logs 'relance.log'
-function Log([string]$message){Add-Content -LiteralPath $log -Value ('[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$message) -Encoding UTF8}
-function Wait-Lock($mutex,[int]$ms){try{return $mutex.WaitOne($ms)}catch [Threading.AbandonedMutexException]{return $true}}
-function Signal-Interface {try{$ev=[Threading.EventWaitHandle]::OpenExisting('Local\LapinouShowV3');try{$null=$ev.Set()}finally{$ev.Dispose()}}catch{Log ('Signal interface : '+$_.Exception.Message)}}
-function Find-Window { @(Get-Process -Name powershell -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowTitle -match '^Lapinou V[0-9.]+ - CMR47$' -and $_.MainWindowHandle -ne 0}) }
-$coordinator=$null;$center=$null;$main=$null;$own=$false;$centerOwned=$false;$mainOwned=$false
-try {
-    $coordinator=[Threading.Mutex]::new($false,'Local\LapinouRestartCoordinator33')
-    $own=Wait-Lock $coordinator 0
-    if(!$own){return}
-    Log 'Demande de relance. Attente de la fermeture du centre.'
-    $center=[Threading.Mutex]::new($false,'Local\LapinouUpdater')
-    $centerOwned=Wait-Lock $center 300000
-    if(!$centerOwned){throw 'Centre de mises a jour toujours ouvert apres cinq minutes. Fermez-le et ouvrez Lapinou depuis le Bureau.'}
-    $center.ReleaseMutex();$centerOwned=$false
-    $main=[Threading.Mutex]::new($false,'Local\LapinouInterface')
-    for($attempt=1;$attempt -le 2;$attempt++){
-        $mainOwned=Wait-Lock $main 0
-        if($mainOwned){
-            $main.ReleaseMutex();$mainOwned=$false
-            $psi=New-Object Diagnostics.ProcessStartInfo
-            $psi.FileName=Join-Path $PSHOME 'powershell.exe'
-            $psi.Arguments='-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $interface
-            $psi.WorkingDirectory=$root
-            $psi.UseShellExecute=$false
-            $psi.CreateNoWindow=$true
-            $psi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
-            $child=[Diagnostics.Process]::Start($psi)
-            if($child){Log ('Interface demarree, PID '+$child.Id);$child.Dispose()}
-        }else{Log 'Interface deja active : activation.';Signal-Interface}
-        $deadline=(Get-Date).AddSeconds(30)
-        do {
-            if(@(Find-Window).Count -gt 0){Log 'Fenetre Lapinou visible : relance confirmee.';return}
-            Start-Sleep -Milliseconds 500
-        }while((Get-Date) -lt $deadline)
-        Log ('Fenetre non confirmee, tentative '+$attempt)
-        Signal-Interface
+    # Closing the update panel normally does not require another PowerShell process.
+    if(!$script:resumeInterface){return}
+    $signal=$null
+    if([Threading.EventWaitHandle]::TryOpenExisting('Local\LapinouShowV3',[ref]$signal)){
+        try{$null=$signal.Set()}finally{$signal.Dispose()}
+        return
     }
-    throw 'Fenetre Lapinou non detectee. Utilisez le raccourci Bureau et consultez le journal.'
-}catch{
-    $message=$_.Exception.Message
-    try{Log ('ERREUR : '+$message)}catch{}
-    Add-Type -AssemblyName System.Windows.Forms
-    [void][Windows.Forms.MessageBox]::Show(($message+"`nJournal : "+$log),'Relance Lapinou','OK','Warning')
-}finally{
-    if($main){if($mainOwned){$main.ReleaseMutex()};$main.Dispose()}
-    if($center){if($centerOwned){$center.ReleaseMutex()};$center.Dispose()}
-    if($coordinator){if($own){$coordinator.ReleaseMutex()};$coordinator.Dispose()}
-}
-    }
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload.ToString()))
-    $psi=New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName=Join-Path $PSHOME 'powershell.exe'
-    $psi.Arguments='-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand '+$encoded
-    $psi.WorkingDirectory=$root
-    $psi.UseShellExecute=$false
-            $psi.CreateNoWindow=$true
-    $psi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
-    $child=[Diagnostics.Process]::Start($psi)
-    if($child){$child.Dispose()}
+    (Start-LapinouScript $interface).Dispose()
 }
 $form=New-Object Windows.Forms.Form
 $form.Text='Lapinou - Centre de mises a jour V'+(Get-Version $interface)
@@ -190,10 +133,11 @@ $list=New-Object Windows.Forms.ListBox; $list.SetBounds(18,418,704,125); $list.D
 $refresh=Button 'Actualiser historique' 18 557 220
 $folder=Button 'Ouvrir sauvegardes' 251 557 220
 $close=Button 'Retour a Lapinou' 484 557 238
-function Show-Error([string]$message) { $info.Text=$message; [void][Windows.Forms.MessageBox]::Show($message,'Lapinou','OK','Error') }
+function Show-Error([string]$message) { Write-LapinouWatchLog ("Mise a jour : "+$message); $info.Text=$message; [void][Windows.Forms.MessageBox]::Show($message,'Lapinou','OK','Error') }
 function Refresh-History {
     $list.Items.Clear()
     foreach($dir in @(Get-ChildItem -LiteralPath $backups -Directory | Sort-Object LastWriteTime -Descending)) {
+        if($dir.Name -like 'Recuperation-*' -or ($dir.Name -like 'Valide-*' -and !(Test-Path -LiteralPath (Join-Path $dir.FullName 'verified.json')))){continue}
         $p=Join-Path $dir.FullName 'Lapinou-Interface.ps1'
         if (!(Test-Path -LiteralPath $p -PathType Leaf)) { continue }
         try { $v=Get-Version $p } catch { continue }
@@ -223,7 +167,7 @@ function Install-File([string]$p) {
         }
         return
     }
-    Assert-Closed
+    # The installer closes the UI only after validating the complete payload.
     $before=Get-Version $interface
     $saved=$backups # transaction geree par l'installateur
     $log=Join-Path $downloads ('installation-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
@@ -279,10 +223,18 @@ $restore.Add_Click({
         $item=$list.SelectedItem; if(!$item){throw 'Choisir une sauvegarde dans historique.'}
         if((Convert-Version $item.Version) -gt (Convert-Version (Get-Version $interface))){throw 'Sauvegarde plus recente : utiliser le gestionnaire de cette version.'}
         $required=@($baseNames); if((Convert-Version $item.Version) -ge [version]'4.7'){$required+=$optionalNames}; if((Convert-Version $item.Version) -ge [version]'2.8'){$required+= 'Lapinou-Flutter.ps1'}
+        if($item.Path -like '*\Valide-*'){
+            $verified=Get-Content -LiteralPath (Join-Path $item.Path 'verified.json') -Raw | ConvertFrom-Json
+            foreach($n in $names){
+                $candidate=Join-Path $item.Path $n
+                if((Test-Path -LiteralPath $candidate) -and (Get-FileHash -LiteralPath $candidate).Hash -ne $verified.$n){throw "Sauvegarde modifiee : $n"}
+            }
+        }
         foreach($n in $required){$p=Join-Path $item.Path $n; if(!(Test-Path -LiteralPath $p -PathType Leaf)){throw ('Sauvegarde incomplete : '+$n)}; Test-SyntaxFile $p}
         if([Windows.Forms.MessageBox]::Show(('Restaurer V'+$item.Version+' ? Les scripts actuels seront sauvegardes. Les projets et configurations ne sont pas modifies.'),'Restaurer','YesNo','Warning') -ne 'Yes'){return}
         Assert-Closed
         $b=Get-Lock 'Local\LapinouFlutter28' 0; $a=Get-Lock 'Local\LapinouInterface' 5000
+        $script:resumeInterface=$true
         $saved=New-Backup 'avant-restauration'; $started=$true
         foreach($n in $names){
             $from=Join-Path $item.Path $n; $to=Join-Path $root $n

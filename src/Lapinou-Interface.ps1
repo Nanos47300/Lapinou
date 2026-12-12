@@ -27,6 +27,7 @@ if (!$acquired) {
 }
 
 $form = New-Object Windows.Forms.Form
+if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
 $form.Text = "Lapinou V4.7 - CMR47"
 $form.Size = New-Object Drawing.Size(780,520)
 $form.StartPosition = "CenterScreen"
@@ -136,10 +137,15 @@ function Refresh-Status {
     $contextButton.Text = "MODE "+$context.ToUpperInvariant()
     $issues = @()
 
-    if ($engine.Count -eq 0) {
+    if ($script:engineUnknown) {
+        $issues += "MOTEUR : inventaire indisponible, aucune relance automatique."
+    } elseif ($engine.Count -eq 0) {
         $issues += "MOTEUR : utiliser Demarrer le moteur."
     }
 
+    if(@($engine | Where-Object {$_.CommandLine -match 'local_console\.ps1'}).Count){
+        $issues += "MOTEUR : ancienne session. Redemarrer Windows pour activer le moteur 4.7."
+    }
     if (!$c) {
         $issues += "CONFIG : fichier local.json inaccessible."
     } elseif ($context -eq "Android" -and $c.AutoDebug -eq $false) {
@@ -243,7 +249,9 @@ function Refresh-Status {
         Set-LapinouLight $lightOllama "OLLAMA : VERIFICATION" "NEUTRAL"
     }
 
-    if ($lines -contains "Hot reload automatique : True") {
+    if($context -eq 'Web'){
+        Set-LapinouLight $lightReload "AUTODEBUG : PAUSE WEB" "NEUTRAL"
+    } elseif ($lines -contains "Hot reload automatique : True") {
         Set-LapinouLight $lightReload "AUTODEBUG ON" "OK"
     } elseif ($lines -contains "Hot reload automatique : False") {
         Set-LapinouLight $lightReload "AUTODEBUG OFF" "OFF"
@@ -251,7 +259,7 @@ function Refresh-Status {
         Set-LapinouLight $lightReload "AUTODEBUG ?" "UNKNOWN"
     }
 
-    if ($logs) {
+    if (Test-Path -LiteralPath $script:watchLog) {
         Set-LapinouLight $lightJournal "JOURNAL OK" "OK"
     } elseif ($c) {
         Set-LapinouLight $lightJournal "PAS DE JOURNAL" "OFF"
@@ -296,6 +304,8 @@ $form.Controls.Add($refresh)
 $script:lapinouQuit = $false
 
 function Show-Lapinou {
+    $form.Opacity=1
+    $form.ShowInTaskbar=$true
     $form.Show()
     $form.WindowState = 'Normal'
     $form.Activate()
@@ -856,7 +866,7 @@ $projectsButton.Font = [Drawing.Font]::new(
 $projectsButton.Add_Click({
     $base=Join-Path $env:LOCALAPPDATA 'Lapinou'
     $manager=Join-Path $base 'Lapinou-Projets.ps1'
-    $launchLog=Join-Path $base 'projects-launch.log'
+    $launchLog=$script:watchLog
     try{
         if(!(Test-Path -LiteralPath $manager -PathType Leaf)){throw 'Gestionnaire de projets introuvable.'}
         $options=if($Smoke){'-Smoke'}else{''}
@@ -864,7 +874,7 @@ $projectsButton.Add_Click({
         if($Smoke){$script:projectsProbe=$child}else{$child.Dispose()}
     }catch{
         $message=$_.Exception.Message
-        try{Add-Content -LiteralPath $launchLog -Encoding UTF8 -Value ((Get-Date -Format s)+' | ERREUR LANCEMENT : '+$message)}catch{}
+        Write-LapinouWatchLog ('Mes projets : '+$message)
         [void][Windows.Forms.MessageBox]::Show(($message+[Environment]::NewLine+'Journal : '+$launchLog),'Lapinou - Mes projets')
     }
 })
@@ -1008,7 +1018,7 @@ $ollamaWatchItem.Add_Click({
     $script:watchOllama = $ollamaWatchItem.Checked
     Write-LapinouWatchLog "Surveillance Ollama : $script:watchOllama"
 })
-$watchLogItem = $repairMenu.Items.Add('Journal de surveillance V2.7')
+$watchLogItem = $repairMenu.Items.Add('Journal de surveillance')
 $watchLogItem.Add_Click({
     if (!(Test-Path -LiteralPath $script:watchLog)) {
         Write-LapinouWatchLog 'Journal initialise.'
@@ -1056,6 +1066,7 @@ $script:lapinouUpdateTimer.Add_Tick({
             try {
                 $results=@($script:lapinouUpdateWorker.EndInvoke($script:lapinouUpdateAsync))
                 if($script:lapinouUpdateWorker.Streams.Error.Count){throw 'Recherche GitHub non aboutie.'}
+                Reset-LapinouDelay 'github'
                 $script:lapinouUpdateNext=[DateTime]::UtcNow.AddMinutes(5)
                 if($results.Count -eq 1 -and $results[0] -and $script:lapinouUpdateNotified -ne [string]$results[0].Version){
                     $item=$results[0]
@@ -1140,7 +1151,8 @@ $script:lapinouUpdateTimer.Add_Tick({
         $script:lapinouUpdateAsync=$script:lapinouUpdateWorker.BeginInvoke()
     } catch {
         if($script:lapinouUpdateWorker){$script:lapinouUpdateWorker.Dispose();$script:lapinouUpdateWorker=$null;$script:lapinouUpdateAsync=$null}
-        $script:lapinouUpdateNext=[DateTime]::UtcNow.AddMinutes(5)
+        Set-LapinouDelay 'github' 300
+        $script:lapinouUpdateNext=$script:retryByService.github.Next
         try {
             $logDir=Join-Path $env:LOCALAPPDATA 'Lapinou\MisesAJour'
             $null=New-Item -ItemType Directory -Force -Path $logDir

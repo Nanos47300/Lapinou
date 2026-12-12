@@ -44,12 +44,14 @@ static class LapinouLauncher {
                 File.WriteAllText(retry,Math.Min(6, failures+1).ToString());
                 string name=prefix+"LapinouReady"+Guid.NewGuid().ToString("N");
                 using(var ready=new EventWaitHandle(false,EventResetMode.AutoReset,name)) {
+                    bool legacy = !File.Exists(FileAt("Lapinou-Processus.ps1"));
                     var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
-                        "-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File \""+FileAt("Lapinou-Interface.ps1")+"\" -ReadyEvent "+name+(auto?" -Background":""));
+                        "-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File \""+FileAt("Lapinou-Interface.ps1")+"\""+(legacy?"":" -ReadyEvent "+name+(auto?" -Background":"")));
                     psi.WorkingDirectory=Root;
                     psi.UseShellExecute=false;
                     psi.CreateNoWindow=true;
                     using (var p=Process.Start(psi)) {
+                        if(legacy) { File.Delete(retry);return 0; }
                         for(int i=0;i<120 && !p.HasExited;i++){
                             if (ready.WaitOne(250)) { File.Delete(retry);return 0; }
                         }
