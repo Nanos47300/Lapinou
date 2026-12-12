@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       validated_commit:
-        description: SHA complet de main valide sur PC, redemarrage Windows, USB et Web compris
+        description: SHA complet de main approuve pour cette publication
         required: true
         type: string
 permissions:
@@ -45,4 +45,4 @@ jobs:
           $file = 'dist/Lapinou-V4.7-Installation.ps1'
           gh attestation verify $file --repo Nanos47300/Lapinou --signer-workflow Nanos47300/Lapinou/.github/workflows/publier-lapinou.yml --source-ref refs/heads/main --deny-self-hosted-runners
           if ($LASTEXITCODE) { throw 'Attestation non confirmee' }
-          gh release create v4.7 $file --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Lapinou V4.7" --notes "Installation autonome Windows PowerShell 5.1. Redemarrer la session pour remplacer un moteur CMR47 encore actif."
+          gh release create v4.7 $file --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Lapinou V4.7" --notes "Lapinou V4.7 pour Windows PowerShell 5.1. Lancement silencieux, débogage Android suspendu en mode Web, relances espacées, réparation et restauration automatique. Fermez puis rouvrez votre session Windows si l’ancien moteur reste actif. Les essais prolongés sur le bureau Windows, le redémarrage complet et le hot reload sur téléphone USB restent à confirmer."
