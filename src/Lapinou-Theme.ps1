@@ -151,11 +151,14 @@ function Set-LapinouThemePreference([string]$mode){
     if($mode -notin (Get-LapinouThemeNames)){throw 'Theme inconnu'}
     $file=Get-LapinouThemeFile
     $temp=$file+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    $backup=$temp+'.bak'
     try {
         [IO.File]::WriteAllText($temp,$mode)
-        if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,$null)}
+        if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,$backup)}
         else{[IO.File]::Move($temp,$file)}
-    }finally{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}
+    }finally{
+        foreach($path in $temp,$backup){if([IO.File]::Exists($path)){[IO.File]::Delete($path)}}
+    }
 }
 function Get-LapinouThemeRole($control){
     $text=([string]$control.Text).Trim()
