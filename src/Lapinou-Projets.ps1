@@ -6,6 +6,7 @@ if(!$created){$guard.Dispose();return}
 try {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+. "$PSScriptRoot\Lapinou-Theme.ps1"
 
 $ErrorActionPreference = 'Stop'
 $folder = "$env:LOCALAPPDATA\Lapinou"
@@ -51,7 +52,7 @@ function Save-Projects {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V4.8 - Gestion des projets"
+$window.Text = "Lapinou V4.9 - Gestion des projets"
 $window.ClientSize = [Drawing.Size]::new(860,480)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
@@ -244,7 +245,7 @@ $relink.Add_Click({
         } catch { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message) }
     })
     $dlg.Controls.AddRange(@($name,$dir,$choose,$ok))
-    try { [void]$dlg.ShowDialog($window) } finally { $dlg.Dispose() }
+    try { Apply-LapinouWindowTheme $dlg; [void]$dlg.ShowDialog($window) } finally { $dlg.Dispose() }
 })
 $remove=New-ProjectButton "Retirer" 235 185 ([Drawing.Color]::Gainsboro)
 $remove.Location=[Drawing.Point]::new(235,360)
@@ -623,7 +624,7 @@ $encoded = [Convert]::ToBase64String(
 }
 
     try {
-        [void]$dialog.ShowDialog($window)
+        Apply-LapinouWindowTheme $dialog; [void]$dialog.ShowDialog($window)
     } finally {
         $dialog.Dispose()
     }
@@ -793,6 +794,7 @@ if($Smoke){
     $window.ShowInTaskbar=$false
     $window.Add_Shown({$window.Close()})
 }
+Start-LapinouWindowThemes $window
 [Windows.Forms.Application]::Run($window)
 } catch {Write-LapinouWatchLog ('Mes projets : '+$_.Exception.Message);throw}
 finally {$guard.ReleaseMutex();$guard.Dispose()}
