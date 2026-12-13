@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+. "$PSScriptRoot\Lapinou-Theme.ps1"
 $root = Join-Path $env:LOCALAPPDATA 'Lapinou'
 $project = Join-Path $env:USERPROFILE 'StudioProjects\Cmr47'
 $config = Join-Path $env:LOCALAPPDATA 'CMR47\local.json'
@@ -19,7 +20,7 @@ $script:sdk = $null
 $script:stopRequested = $false
 $script:logPath = Join-Path $root 'flutter-v2.8.log'
 $form = New-Object Windows.Forms.Form
-$form.Text = 'Lapinou V4.8 - Flutter / CMR47'
+$form.Text = 'Lapinou V4.9 - Flutter / CMR47'
 $form.ClientSize = [Drawing.Size]::new(760,540)
 $form.StartPosition = 'CenterScreen'
 $form.BackColor = [Drawing.Color]::FromArgb(24,27,34)
@@ -252,5 +253,5 @@ $timer = New-Object Windows.Forms.Timer; $timer.Interval = 250
 $timer.Add_Tick({ try { Pump-Session } catch { Write-Log ('Lecture Flutter : ' + $_.Exception.Message); $script:outTask = $null; $script:errTask = $null; $script:ready = $false; Update-Buttons; Set-State 'LECTURE INTERROMPUE - ARRETER LA SESSION' ([Drawing.Color]::Firebrick) } })
 $form.Add_FormClosing({ param($sender,$eventArgs) if ((Is-Running) -and $eventArgs.CloseReason -eq 'UserClosing') { $eventArgs.Cancel = $true; Show-Error 'Arreter la session depuis ce panneau avant de fermer.' } })
 $form.Add_Shown({ try { Scan-Devices } catch { Write-Log $_.Exception.Message } })
-try { Update-Buttons; $timer.Start(); [Windows.Forms.Application]::Run($form) }
+try { Update-Buttons; $timer.Start(); Start-LapinouWindowThemes $form; [Windows.Forms.Application]::Run($form) }
 finally { $timer.Dispose(); if ($script:proc) { $script:proc.Dispose() }; $mutex.ReleaseMutex(); $mutex.Dispose() }

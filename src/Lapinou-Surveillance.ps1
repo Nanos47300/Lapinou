@@ -99,7 +99,7 @@ function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.8 - Surveillance multiprojet';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,460)
+    $script:dashboard.Text='Lapinou V4.9 - Surveillance multiprojet';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,460)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
@@ -128,7 +128,7 @@ function Open-LapinouDashboard {
         $number=New-Object Windows.Forms.NumericUpDown;$number.SetBounds(12,42,295,25);$number.Minimum=0;$number.Maximum=65535;$number.Value=[Math]::Max(0,[Math]::Min(65535,[int]$p.Port));$dialog.Controls.Add($number)
         $ok=New-Object Windows.Forms.Button;$ok.Text='Enregistrer';$ok.SetBounds(12,80,140,32);$ok.DialogResult='OK';$dialog.Controls.Add($ok);$dialog.AcceptButton=$ok
         $cancel=New-Object Windows.Forms.Button;$cancel.Text='Annuler';$cancel.SetBounds(165,80,140,32);$cancel.DialogResult='Cancel';$dialog.Controls.Add($cancel);$dialog.CancelButton=$cancel
-        try{if($dialog.ShowDialog($script:dashboard) -eq 'OK'){$p.Port=[int]$number.Value;$script:monitorStates.Remove($p.Path);Save-MonitorProjects;Refresh-MonitorProjects}}finally{$dialog.Dispose()}
+        try{Apply-LapinouWindowTheme $dialog;if($dialog.ShowDialog($script:dashboard) -eq 'OK'){$p.Port=[int]$number.Value;$script:monitorStates.Remove($p.Path);Save-MonitorProjects;Refresh-MonitorProjects}}finally{$dialog.Dispose()}
     }catch{Show-MonitorError $_.Exception.Message}})
     $open.Add_Click({try{$p=Get-SelectedMonitor;Invoke-Item -LiteralPath $p.Path}catch{Show-MonitorError $_.Exception.Message}})
     $remove.Add_Click({try{$p=Get-SelectedMonitor;if([Windows.Forms.MessageBox]::Show(('Retirer '+$p.Name+' de la surveillance ? Aucun fichier ne sera supprime.'),'Lapinou','YesNo','Question') -eq 'Yes'){$script:monitored=@($script:monitored|Where-Object {$_.Path -ne $p.Path});$script:monitorStates.Remove($p.Path);Save-MonitorProjects;Refresh-MonitorProjects}}catch{Show-MonitorError $_.Exception.Message}})
@@ -137,7 +137,7 @@ function Open-LapinouDashboard {
     $script:monitorTimer=New-Object Windows.Forms.Timer;$script:monitorTimer.Interval=10000
     $script:monitorTimer.Add_Tick({try{Refresh-MonitorProjects}catch{Write-MonitorLog $_.Exception.Message}})
     $script:dashboard.Add_FormClosed({if($script:monitorTimer){$script:monitorTimer.Stop();$script:monitorTimer.Dispose();$script:monitorTimer=$null};$script:dashboard=$null})
-    Refresh-MonitorProjects;$script:monitorTimer.Start();$script:dashboard.Show($form)
+    Refresh-MonitorProjects;$script:monitorTimer.Start();Apply-LapinouWindowTheme $script:dashboard;$script:dashboard.Show($form)
 }
 $monitorButton=New-Object Windows.Forms.Button
 $monitorButton.Add_Click({try{Open-LapinouDashboard}catch{Show-MonitorError $_.Exception.Message}})

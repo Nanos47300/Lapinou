@@ -6,6 +6,7 @@ param(
 . "$PSScriptRoot\Lapinou-Processus.ps1"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+. "$PSScriptRoot\Lapinou-Theme.ps1"
 
 $ErrorActionPreference = 'Stop'
 
@@ -53,7 +54,7 @@ if (!$locked) {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V2.6 - Serveur - $name"
+$window.Text = "Lapinou V4.9 - Serveur - $name"
 $window.ClientSize = [Drawing.Size]::new(760,470)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
@@ -464,6 +465,7 @@ Refresh-Server
 $timer.Start()
 
 try {
+    Start-LapinouWindowThemes $window
     [Windows.Forms.Application]::Run($window)
 } finally {
     $timer.Stop()

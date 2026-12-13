@@ -2,6 +2,7 @@ param([string]$AutoFile,[string]$AutoHash)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+. "$PSScriptRoot\Lapinou-Theme.ps1"
 $root = Join-Path $env:LOCALAPPDATA 'Lapinou'
 $interface = Join-Path $root 'Lapinou-Interface.ps1'
 $backups = Join-Path $root 'Sauvegardes'
@@ -328,5 +329,5 @@ $form.Add_Shown({
     if(!$form.IsDisposed -and $form.Visible){$form.Close()}
 })
 $refresh.Add_Click({Refresh-History});$folder.Add_Click({Invoke-Item -LiteralPath $backups});$close.Add_Click({$form.Close()})
-try {Refresh-History;[void]$form.ShowDialog()}
+try {Refresh-History;Start-LapinouWindowThemes $form;[void]$form.ShowDialog()}
 finally {$statusTimer.Stop();$statusTimer.Dispose();$autoCheck.Stop();$autoCheck.Dispose();$guard.ReleaseMutex();$guard.Dispose(); try {Request-LapinouRestart} catch {[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Relance Lapinou','OK','Warning')}}

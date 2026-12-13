@@ -19,10 +19,10 @@ function New-DeskButton {
 }
 function Set-DeskButton($b,$text,$glyph,$role){
     $b.Text=$text
-    $b.Font=New-DeskFont 14 'Segoe UI Semibold'
+    $b.Font=New-DeskFont 14 'Segoe UI'
     $b.UseVisualStyleBackColor=$false
     $b.FlatStyle='Flat'
-    $b.FlatAppearance.BorderSize=0
+    $b.FlatAppearance.BorderSize=1
     $b.Cursor='Hand'
     $b.Tag=@{Role=$role;Glyph=$glyph}
     $b.ImageAlign='MiddleLeft'
@@ -110,25 +110,140 @@ function Update-DeskLight($label){
     $card.Dot.ForeColor=$color
     $card.Panel.AccessibleName=$card.Title.Text+' : '+$value
 }
+
+# Shared presentation preferences. No external process, network or service.
+function Get-LapinouThemeNames { @('Classique','Ocean','Foret','Cyber','Industriel','Lumiere','Carbone','Nuit','Jour') }
+function Get-LapinouThemeFile { Join-Path $env:LOCALAPPDATA 'Lapinou\theme.txt' }
+function Read-LapinouTheme {
+    try {
+        $choice=[IO.File]::ReadAllText((Get-LapinouThemeFile)).Trim()
+        if($choice -in (Get-LapinouThemeNames)){return $choice}
+    } catch {}
+    'Classique'
+}
+function Get-LapinouPalette([string]$mode) {
+    $light=$mode -in @('Jour','Lumiere')
+    $colors=if($light){
+        @{Base='#EDF1F6';Panel='#FFFFFF';Ink='#192940';Soft='#52647A';Line='#CFD9E4';OK='#04745E';OFF='#B42F47';UNKNOWN='#955100';NEUTRAL='#586B80';Accent='#A64709';Tint='#FFEAD7';Hover='#DEE7F1';Danger='#FFE9EC';Rail='#E0E7EF';White='#192940';Gray='#52647A';Orange='#F4B47D';Nav='#CCD8E6';OnAccent='#192940'}
+    } else {
+        @{Base='#101826';Panel='#1B293D';Ink='#F5F7FC';Soft='#B4C4D8';Line='#304058';OK='#62E4B7';OFF='#FF909B';UNKNOWN='#FFC170';NEUTRAL='#ADC0D9';Accent='#FFB170';Tint='#402F2A';Hover='#304560';Danger='#412936';Rail='#0C1320';White='#F6F8FD';Gray='#A8BAD2';Orange='#FFAE6B';Nav='#223249';OnAccent='#101826'}
+    }
+    $variant=switch($mode){
+        'Classique'   {@('#1A1D23','#272D37','#14171C','#3B4656','#F2A34B','#463226','#343E4D')}
+        'Ocean'       {@('#102532','#193747','#0A1B27','#345565','#67E8E2','#20494D','#254B5D')}
+        'Foret'       {@('#14251E','#22382D','#0D1D16','#395346','#92E5A9','#294B35','#304E3D')}
+        'Cyber'       {@('#20182F','#312540','#160F23','#514063','#D4AEFF','#4B335F','#49395D')}
+        'Industriel'  {@('#24282C','#343A40','#191D21','#535E67','#FFC078','#58412D','#47515B')}
+        'Carbone'     {@('#141414','#252525','#0B0B0B','#454545','#D7DCE2','#383838','#363636')}
+        'Lumiere'     {@('#F7F5F1','#FFFFFF','#E9E5DD','#CCC5B9','#86521B','#F4E8D8','#D9D3CA')}
+    }
+    if($variant){
+        $keys=@('Base','Panel','Rail','Line','Accent','Tint','Hover')
+        for($i=0;$i -lt $keys.Count;$i++){$colors[$keys[$i]]=$variant[$i]}
+        $colors.Nav=$colors.Hover
+        $colors.Orange=if($light){'#EBC69E'}else{$colors.Accent}
+    }
+    $p=@{}
+    foreach($key in $colors.Keys){$p[$key]=[Drawing.ColorTranslator]::FromHtml($colors[$key])}
+    $p
+}
+function Set-LapinouThemePreference([string]$mode){
+    if($mode -notin (Get-LapinouThemeNames)){throw 'Theme inconnu'}
+    $file=Get-LapinouThemeFile
+    $temp=$file+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    $backup=$temp+'.bak'
+    try {
+        [IO.File]::WriteAllText($temp,$mode)
+        if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,$backup)}
+        else{[IO.File]::Move($temp,$file)}
+    }finally{
+        foreach($path in $temp,$backup){if([IO.File]::Exists($path)){[IO.File]::Delete($path)}}
+    }
+}
+function Get-LapinouThemeRole($control){
+    $text=([string]$control.Text).Trim()
+    if($text -match '^(Arreter|Arr\u00eater|Retirer|Supprimer|Effacer|Annuler une publication)'){return 'Stop'}
+    if($text -match '^(Demarrer|D\u00e9marrer|Ajouter|Enregistrer|Appliquer|Publier|Installer|Valider)'){return 'Primary'}
+    'Normal'
+}
+function Set-LapinouControlTheme($control,$p){
+    if($control.IsDisposed){return}
+    if($control -is [Windows.Forms.Form]){
+        $control.BackColor=$p.Base;$control.ForeColor=$p.Ink
+        $control.Text=$control.Text -replace '(?i)^Lapinou(?: V?\d+\.\d+(?:\.\d+)?)?(?= -)','Lapinou V4.9'
+    }elseif($control -is [Windows.Forms.Button]){
+        $control.UseVisualStyleBackColor=$false
+        $control.FlatStyle='Flat'
+        $control.FlatAppearance.BorderSize=1
+        $control.FlatAppearance.BorderColor=$p.Line
+        $control.FlatAppearance.MouseOverBackColor=$p.Hover
+        $control.FlatAppearance.MouseDownBackColor=$p.Line
+        switch(Get-LapinouThemeRole $control){
+            'Primary' {$control.BackColor=$p.Orange;$control.ForeColor=$p.OnAccent}
+            'Stop' {$control.BackColor=$p.Danger;$control.ForeColor=$p.OFF}
+            default {$control.BackColor=$p.Panel;$control.ForeColor=$p.Ink}
+        }
+    }elseif($control -is [Windows.Forms.Label]){
+        # Keep explicit diagnostic/status backgrounds and their contrast.
+        if($control.BackColor.Name -notin @('Firebrick','ForestGreen','DarkOrange','DarkGreen','Red','Green','Orange','OrangeRed')){
+            $control.ForeColor=if($control.Font.SizeInPoints -ge 16){$p.Accent}else{$p.Ink}
+        }
+    }elseif($control -is [Windows.Forms.TextBoxBase] -or $control -is [Windows.Forms.ListControl] -or $control -is [Windows.Forms.ListView] -or $control -is [Windows.Forms.TreeView] -or $control -is [Windows.Forms.NumericUpDown]){
+        $control.BackColor=$p.Panel;$control.ForeColor=$p.Ink
+    }elseif($control -is [Windows.Forms.DataGridView]){
+        $control.BackgroundColor=$p.Panel;$control.GridColor=$p.Line
+        $control.EnableHeadersVisualStyles=$false
+        foreach($style in @($control.DefaultCellStyle,$control.ColumnHeadersDefaultCellStyle,$control.RowHeadersDefaultCellStyle)){
+            $style.BackColor=$p.Panel;$style.ForeColor=$p.Ink
+            $style.SelectionBackColor=$p.Hover;$style.SelectionForeColor=$p.Ink
+        }
+    }elseif($control -is [Windows.Forms.Panel] -or $control -is [Windows.Forms.GroupBox] -or $control -is [Windows.Forms.TabPage] -or $control -is [Windows.Forms.TabControl] -or $control -is [Windows.Forms.CheckBox] -or $control -is [Windows.Forms.RadioButton]){
+        $control.BackColor=$p.Base;$control.ForeColor=$p.Ink
+    }
+    foreach($child in $control.Controls){Set-LapinouControlTheme $child $p}
+}
+function Apply-LapinouWindowTheme($window,[string]$mode=(Read-LapinouTheme)){
+    Set-LapinouControlTheme $window (Get-LapinouPalette $mode)
+}
+function Start-LapinouWindowThemes($owner,[bool]$dashboard=$false){
+    if($script:lapinouThemeTimer){return}
+    $script:lapinouThemeOwner=$owner
+    $script:lapinouThemeDashboard=$dashboard
+    $script:lapinouThemeApplied=@{}
+    $script:lapinouThemeLast=''
+    $script:lapinouThemeTimer=[Windows.Forms.Timer]::new()
+    $script:lapinouThemeTimer.Interval=1000
+    $script:lapinouThemeTimer.Add_Tick({
+        try {
+            $mode=Read-LapinouTheme
+            if($script:lapinouThemeDashboard -and $script:desk.Mode -ne $mode){Set-DeskMode $mode}
+            $open=@([Windows.Forms.Application]::OpenForms)
+            $alive=@{}
+            foreach($window in $open){
+                if(!$window -or $window.IsDisposed -or ($script:lapinouThemeDashboard -and [object]::ReferenceEquals($window,$script:lapinouThemeOwner))){continue}
+                if($script:lapinouThemeApplied[$window] -ne $mode){Apply-LapinouWindowTheme $window $mode}
+                $alive[$window]=$mode
+            }
+            $script:lapinouThemeApplied=$alive
+        }catch{}
+    })
+    if(!$dashboard){Apply-LapinouWindowTheme $owner}
+    $owner.Add_Disposed({
+        if($script:lapinouThemeTimer){$script:lapinouThemeTimer.Stop();$script:lapinouThemeTimer.Dispose();$script:lapinouThemeTimer=$null}
+        $script:lapinouThemeApplied=@{}
+    })
+    $script:lapinouThemeTimer.Start()
+}
+function Show-LapinouThemeMenu {
+    $menu=$script:desk.ThemeMenu
+    foreach($item in $menu.Items){$item.Checked=$item.Text -eq $script:desk.Mode}
+    $menu.Show($script:desk.Theme,[Drawing.Point]::new(0,$script:desk.Theme.Height))
+}
+
 function Set-DeskMode([string]$mode){
     $d=$script:desk
     $d.Mode=$mode
-    $colors=if($mode -eq 'Jour'){
-        @{Base='#EDF1F6';Panel='#FFFFFF';Ink='#192940';Soft='#52647A';Line='#CFD9E4'
-          OK='#04745E';OFF='#B42F47';UNKNOWN='#955100';NEUTRAL='#586B80'
-          Accent='#A64709';Tint='#FFEAD7';Hover='#DEE7F1';Danger='#FFE9EC'}
-    }else{
-        @{Base='#101826';Panel='#1B293D';Ink='#F5F7FC';Soft='#B4C4D8';Line='#304058'
-          OK='#62E4B7';OFF='#FF909B';UNKNOWN='#FFC170';NEUTRAL='#ADC0D9'
-          Accent='#FFB170';Tint='#402F2A';Hover='#304560';Danger='#412936'}
-    }
-    $colors.Rail='#0C1320'
-    $colors.White='#F6F8FD'
-    $colors.Gray='#A8BAD2'
-    $colors.Orange='#FFAE6B'
-    $colors.Nav='#223249'
-    $p=@{}
-    foreach($key in $colors.Keys){$p[$key]=[Drawing.ColorTranslator]::FromHtml($colors[$key])}
+    $p=Get-LapinouPalette $mode
     $d.Palette=$p
     $form.BackColor=$p.Base
     $form.ForeColor=$p.Ink
@@ -136,8 +251,12 @@ function Set-DeskMode([string]$mode){
     $d.Brand.ForeColor=$p.White
     foreach($item in $d.Version,$d.Tools,$d.System){$item.ForeColor=$p.Gray}
     $d.Theme.Text=([regex]::Unescape("Th\u00e8me   "))+$mode
-    $d.Theme.Tag.Glyph=if($mode -eq 'Nuit'){0xE708}else{0xE706}
+    $d.Theme.Tag.Glyph=0xE790
     $d.Project.ForeColor=$p.Accent
+    $d.Summary.BackColor=$p.Panel
+    $d.ThemeMenu.BackColor=$p.Panel
+    $d.ThemeMenu.ForeColor=$p.Ink
+    foreach($item in $d.ThemeMenu.Items){$item.BackColor=$p.Panel;$item.ForeColor=$p.Ink}
     $d.CheckedAt.ForeColor=$p.Soft
     $d.Rule.BackColor=$p.Line
     $d.RailRule.BackColor=$p.Nav
@@ -150,6 +269,7 @@ function Set-DeskMode([string]$mode){
         if($card.Model.Tag){Update-DeskLight $card.Model}
     }
     foreach($b in $d.Buttons){
+        $b.FlatAppearance.BorderColor=$p.Line
         $b.FlatAppearance.MouseOverBackColor=$p.Hover
         $b.FlatAppearance.MouseDownBackColor=$p.Line
         switch($b.Tag.Role){
@@ -161,9 +281,9 @@ function Set-DeskMode([string]$mode){
             }
             'Primary' {
                 $b.BackColor=$p.Orange
-                $b.ForeColor=$p.Rail
-                $b.FlatAppearance.MouseOverBackColor=[Drawing.Color]::PeachPuff
-                $b.FlatAppearance.MouseDownBackColor=[Drawing.Color]::SandyBrown
+                $b.ForeColor=$p.OnAccent
+                $b.FlatAppearance.MouseOverBackColor=$p.Orange
+                $b.FlatAppearance.MouseDownBackColor=$p.Hover
             }
             'Stop' {$b.BackColor=$p.Danger;$b.ForeColor=$p.OFF}
             'Mode' {$b.BackColor=$p.Tint;$b.ForeColor=$p.Accent}
@@ -322,7 +442,7 @@ function Initialize-LapinouTheme {
     finally{$writer.Dispose();$png.Dispose()}
     $d.Brand=New-DeskLabel $d.Rail 'Lapinou' 27 'Segoe UI Semibold'
     $d.Brand.SetBounds(88,15,136,36)
-    $d.Version=New-DeskLabel $d.Rail 'VERSION  4.8' 11 'Segoe UI Semibold'
+    $d.Version=New-DeskLabel $d.Rail 'VERSION  4.9' 11 'Segoe UI Semibold'
     $d.Version.SetBounds(91,50,126,21)
     $d.Tools=New-DeskLabel $d.Rail 'ESPACE DE TRAVAIL' 12 'Segoe UI Semibold'
     $d.Tools.SetBounds(23,95,190,20)
@@ -349,12 +469,19 @@ function Initialize-LapinouTheme {
         $y+=41
     }
     $d.Rail.SendToBack()
-    $d.Theme.Add_Click({
-        $choice=if($script:desk.Mode -eq 'Nuit'){'Jour'}else{'Nuit'}
-        Set-DeskMode $choice
-        try{[IO.File]::WriteAllText($script:desk.File,$choice)}
-        catch{Write-LapinouWatchLog 'Theme non enregistre.'}
-    })
+    $d.ThemeMenu=[Windows.Forms.ContextMenuStrip]::new()
+    foreach($name in (Get-LapinouThemeNames)){
+        $item=[Windows.Forms.ToolStripMenuItem]::new($name)
+        $item.Add_Click({
+            param($sender,$eventArgs)
+            try {
+                Set-LapinouThemePreference $sender.Text
+                Set-DeskMode $sender.Text
+            } catch {Write-LapinouWatchLog ('Theme : '+$_.Exception.Message)}
+        })
+        [void]$d.ThemeMenu.Items.Add($item)
+    }
+    $d.Theme.Add_Click({Show-LapinouThemeMenu})
     $d.Project=New-DeskLabel $form 'CMR47' 13 'Segoe UI Semibold'
     $d.Project.SetBounds(255,14,140,21)
     $heading=New-DeskLabel $form 'Tableau de bord' 29 'Segoe UI Semibold'
@@ -410,15 +537,15 @@ function Initialize-LapinouTheme {
     Set-DeskButton $stopButton ([regex]::Unescape('Arr\u00eater')) 0xE71A Stop
     $d.Tips=[Windows.Forms.ToolTip]::new()
     $d.Tips.SetToolTip($contextButton,'Basculer entre le portail Web et Android')
-    $d.Tips.SetToolTip($d.Theme,([regex]::Unescape('Basculer entre les th\u00e8mes Jour et Nuit')))
+    $d.Tips.SetToolTip($d.Theme,([regex]::Unescape('Choisir un th\u00e8me pour toutes les fen\u00eatres')))
     $d.Tips.SetToolTip($ai,([regex]::Unescape('F8 pour ouvrir Ollama, F9 pour la m\u00e9moire locale')))
     $d.Tips.SetToolTip($reduce,'Masquer dans la zone de notification')
-    $mode='Nuit'
-    try{if([IO.File]::Exists($d.File) -and [IO.File]::ReadAllText($d.File).Trim() -eq 'Jour'){$mode='Jour'}}catch{}
-    Set-DeskMode $mode
+    Set-DeskMode (Read-LapinouTheme)
+    Start-LapinouWindowThemes $form $true
     Resize-LapinouDesk
     $form.Add_ClientSizeChanged({Resize-LapinouDesk})
     $form.Add_Disposed({
+        $script:desk.ThemeMenu.Dispose()
         $script:desk.Tips.Dispose()
         $script:desk.Logo.Image.Dispose()
         foreach($b in $script:desk.Buttons){if($b.Image){$b.Image.Dispose()}}

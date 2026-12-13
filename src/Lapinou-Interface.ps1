@@ -28,7 +28,7 @@ if (!$acquired) {
 
 $form = New-Object Windows.Forms.Form
 if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
-$form.Text = "Lapinou V4.8 - CMR47"
+$form.Text = "Lapinou V4.9 - CMR47"
 $form.StartPosition = "CenterScreen"
 
 $form.SuspendLayout()
@@ -86,7 +86,7 @@ function Refresh-Status {
 
     $lines = @(
         "Projet : CMR47"
-        "Version Lapinou : 4.8"
+        "Version Lapinou : 4.9"
         "Moteur Lapinou : $state"
         "Ollama : $ollama"
         "Actualisation : $(Get-Date -Format HH:mm:ss)"
@@ -296,7 +296,7 @@ $form.Controls.Add($reduce)
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Application
-$tray.Text = "Lapinou V4.8 - CMR47"
+$tray.Text = "Lapinou V4.9 - CMR47"
 $tray.Visible = !$env:LAPINOU_TEST_ID
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
@@ -858,7 +858,7 @@ $watchLogItem.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList ('"' + $script:watchLog + '"')
 })
-Write-LapinouWatchLog 'Interface V4.8 lancee.'
+Write-LapinouWatchLog 'Interface V4.9 lancee.'
 
 $flutterButton = New-Object Windows.Forms.Button
 $flutterButton.Add_Click({
@@ -870,7 +870,7 @@ $flutterButton.Add_Click({
 })
 $form.Controls.Add($flutterButton)
 
-# V4.8 : tableau de surveillance independant du gestionnaire de projets existant.
+# V4.9 : tableau de surveillance independant du gestionnaire de projets existant.
 . "$PSScriptRoot\Lapinou-Surveillance.ps1"
 # Signal interprocessus : une seconde invocation demande a la premiere de se montrer.
 $updateCloseEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,(Get-LapinouObjectName 'LapinouCloseForUpdate31'))
@@ -1026,10 +1026,21 @@ $timer.Start()
 $form.Add_Shown({
     if($Smoke){
         $previousTheme=$script:desk.Mode
-        $script:desk.Theme.PerformClick()
-        if($previousTheme -eq $script:desk.Mode -or [IO.File]::ReadAllText($script:desk.File) -ne $script:desk.Mode){throw 'Theme'}
-        $script:desk.Theme.PerformClick()
-        if($script:desk.Mode -ne $previousTheme){throw 'Retour theme'}
+        if($script:desk.ThemeMenu.Items.Count -lt 7){throw 'Themes manquants'}
+        foreach($item in $script:desk.ThemeMenu.Items){
+            $item.PerformClick()
+            if($script:desk.Mode -ne $item.Text -or (Read-LapinouTheme) -ne $item.Text){throw 'Theme non applique'}
+            $testWindow=[Windows.Forms.Form]::new()
+            try {
+                $testInput=[Windows.Forms.TextBox]::new()
+                $testWindow.Controls.Add($testInput)
+                Apply-LapinouWindowTheme $testWindow
+                $p=Get-LapinouPalette $item.Text
+                if($testWindow.BackColor -ne $p.Base -or $testInput.BackColor -ne $p.Panel){throw 'Theme secondaire'}
+            }finally{$testWindow.Dispose()}
+        }
+        Set-LapinouThemePreference $previousTheme
+        Set-DeskMode $previousTheme
         $script:desk.Full.PerformClick()
         if(!$status.Visible -or $script:desk.Summary.Visible -or $status.Text -notmatch 'DIAGNOSTIC LAPINOU'){throw 'Diagnostic'}
         $script:desk.Simple.PerformClick()

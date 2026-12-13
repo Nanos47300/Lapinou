@@ -108,7 +108,7 @@ function Show-LapinouMemory {
     })
     $close.Add_Click({$dialog.Close()})
     & $refresh
-    try{$null=$dialog.ShowDialog($script:lapinouAiOwner)}finally{$dialog.Dispose()}
+    try{Apply-LapinouWindowTheme $dialog;$null=$dialog.ShowDialog($script:lapinouAiOwner)}finally{$dialog.Dispose()}
 }
 $script:lapinouCadenceFile=Join-Path $script:lapinouAiAutoDir 'monitoring-cadence.json'
 function Get-LapinouCadence([string]$path){
@@ -429,6 +429,7 @@ function Show-LapinouAi {
     }.GetNewClosure())
     $win.Add_FormClosed({$state.Timer.Stop();$state.Timer.Dispose()}.GetNewClosure())
     $win.Add_Shown({$state.Timer.Start();& $startWork 'tags'}.GetNewClosure())
+    Apply-LapinouWindowTheme $win
     $win.Show($script:lapinouAiOwner)
 }
 $lightOllama.Cursor=[Windows.Forms.Cursors]::Hand

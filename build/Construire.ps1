@@ -26,6 +26,6 @@ try{$hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetByt
 $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Installer.ps1')).Replace("`r`n","`n")
 $scriptText=$template.Replace('@@BUNDLE@@',$data).Replace('@@SHA256@@',$hash)
 $null=New-Item -ItemType Directory -Force -Path $Destination
-$file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.8-Installation.ps1'
+$file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.9-Installation.ps1'
 [IO.File]::WriteAllText($file,$scriptText,[Text.UTF8Encoding]::new($true))
 $file

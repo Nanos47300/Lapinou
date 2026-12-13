@@ -6,6 +6,7 @@ param(
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+. "$PSScriptRoot\Lapinou-Theme.ps1"
 
 $ErrorActionPreference = 'Stop'
 
@@ -19,7 +20,7 @@ if (!$gh) {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V2.3 - GitHub Actions - $Repo"
+$window.Text = "Lapinou V4.9 - GitHub Actions - $Repo"
 $window.ClientSize = [Drawing.Size]::new(1080,620)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
@@ -237,6 +238,7 @@ $window.Add_Shown({
 })
 
 try {
+    Start-LapinouWindowThemes $window
     [Windows.Forms.Application]::Run($window)
 } finally {
     $timer.Stop()
