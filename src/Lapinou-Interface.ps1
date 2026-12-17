@@ -28,7 +28,7 @@ if (!$acquired) {
 
 $form = New-Object Windows.Forms.Form
 if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
-$form.Text = "Lapinou V4.9 - CMR47"
+$form.Text = "Lapinou V4.10 - CMR47"
 $form.StartPosition = "CenterScreen"
 
 $form.SuspendLayout()
@@ -73,10 +73,87 @@ function Start-ManagedEngine {
     } catch {Write-LapinouWatchLog ('Moteur : '+$_.Exception.Message)}
 }
 
+# The local sync engine and the GitHub worker have separate lifetimes.
+$script:runnerLaunch=$null
+$script:runnerFailed=$false
+function Get-LapinouRunnerState {
+    if(!(Test-Path -LiteralPath $config -PathType Leaf)){return 'Missing'}
+    try {
+        $settings=Get-Content -LiteralPath $config -Raw -ErrorAction Stop | ConvertFrom-Json
+        if($settings.RepoRoot -ne $project -or !$settings.RunnerRoot -or
+           !(Test-Path -LiteralPath "$project\tool\local_runner.ps1" -PathType Leaf)){return 'Missing'}
+        $root=[IO.Path]::GetFullPath($settings.RunnerRoot).TrimEnd('\')
+        $registration=Get-Content -LiteralPath "$root\.runner" -Raw -ErrorAction Stop | ConvertFrom-Json
+        if($registration.agentName -ne 'CMR47-LAPINOU-D'){return 'Missing'}
+        $processes=@(Get-CimInstance Win32_Process -Filter "Name='Runner.Listener.exe' OR Name='Runner.Worker.exe'" -ErrorAction Stop)
+        $own=@($processes | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath -match ('^'+[regex]::Escape($root)+'\\bin(?:\.[0-9.]+)?\\Runner\.(Listener|Worker)\.exe$')
+        })
+        if(@($own | Where-Object Name -eq 'Runner.Worker.exe').Count){return 'Busy'}
+        if(@($own | Where-Object Name -eq 'Runner.Listener.exe').Count){return 'Idle'}
+        if($processes.Count){return 'Unknown'}
+        if($script:runnerLaunch){
+            if(!$script:runnerLaunch.HasExited){return 'Starting'}
+            $script:runnerLaunch.Dispose()
+            $script:runnerLaunch=$null
+            $script:runnerFailed=$true
+        }
+        if($script:runnerFailed){return 'Failed'}
+        return 'Off'
+    } catch {return 'Unknown'}
+}
+
+function Update-LapinouRunner {
+    $desk=$script:desk
+    $state=Get-LapinouRunnerState
+    if($state -in 'Busy','Idle'){
+        $script:runnerFailed=$false
+        if($script:runnerLaunch){$script:runnerLaunch.Dispose();$script:runnerLaunch=$null}
+    }
+    $label=switch($state){
+        'Busy'     {'Travail en cours'}
+        'Idle'     {'En attente de travail'}
+        'Starting' {'D\u00e9marrage en cours'}
+        'Failed'   {'Service interrompu'}
+        'Missing'  {'Non configur\u00e9'}
+        'Off'      {'Service arr\u00eat\u00e9'}
+        default    {'\u00c9tat inconnu'}
+    }
+    $desk.RunnerStatus.Text='GitHub  '+[char]0x00B7+'  '+[regex]::Unescape($label)
+    $desk.RunnerStatus.ForeColor=switch($state){
+        'Busy' {$desk.Palette.Accent}
+        'Idle' {$desk.Palette.OK}
+        default {$desk.Palette.Ink}
+    }
+    $desk.RunnerStart.Enabled=$state -in 'Off','Failed'
+    $desk.RunnerStart.Text=if($state -eq 'Failed'){'Relancer GitHub'}else{'Lancer GitHub'}
+    $desk.RunnerStatus.AccessibleName=$desk.RunnerStatus.Text
+    $form.Text='Lapinou V4.10 - CMR47  |  '+$desk.RunnerStatus.Text
+    $tray.Text='Lapinou  |  '+$desk.RunnerStatus.Text
+    $desk.RunnerState=$state
+}
+
+function Start-LapinouRunner {
+    Update-LapinouRunner
+    if($env:LAPINOU_TEST_ID -or !$script:desk.RunnerStart.Enabled){return}
+    $script:desk.RunnerStart.Enabled=$false
+    try {
+        $script:runnerFailed=$false
+        $script:runnerLaunch=Start-LapinouScript "$project\tool\local_runner.ps1" ('-Config "{0}"' -f $config)
+        Write-LapinouWatchLog 'GitHub : lancement du service demande.'
+    } catch {
+        $script:runnerFailed=$true
+        Write-LapinouWatchLog ('GitHub : '+$_.Exception.Message)
+        [void][Windows.Forms.MessageBox]::Show("Impossible de lancer le service GitHub. Consulte le journal.",'Lapinou')
+    }
+    Update-LapinouRunner
+}
+
 function Refresh-Status {
     $c = $null; $logs = $null
     $engine = @(Get-Engine)
     $state=if($script:engineUnknown){"INCONNU"}elseif($engine.Count){"ACTIF"}else{"ARRETE"}
+    Update-LapinouRunner
     $context = Get-LapinouContext
     $script:lapinouRenderedContext = $context
     $script:lapinouRenderedApi = $script:lapinouAiApi
@@ -86,8 +163,9 @@ function Refresh-Status {
 
     $lines = @(
         "Projet : CMR47"
-        "Version Lapinou : 4.9"
+        "Version Lapinou : 4.10"
         "Moteur Lapinou : $state"
+        $script:desk.RunnerStatus.Text
         "Ollama : $ollama"
         "Actualisation : $(Get-Date -Format HH:mm:ss)"
         ""
@@ -131,7 +209,7 @@ function Refresh-Status {
     }
 
     if(@($engine | Where-Object {$_.CommandLine -match 'local_console\.ps1'}).Count){
-        $issues += "MOTEUR : ancienne session. Redemarrer Windows pour activer le moteur 4.7."
+        $issues += "MOTEUR : synchronisation locale active (ancienne session)."
     }
     if (!$c) {
         $issues += "CONFIG : fichier local.json inaccessible."
@@ -253,19 +331,27 @@ function Refresh-Status {
     } else {
         Set-LapinouLight $lightJournal "JOURNAL ?" "UNKNOWN"
     }
+    $start.Enabled=($state -eq 'ARRETE' -and $null -ne $c)
+    $start.Text=if($engine.Count){'En marche'}elseif($script:engineUnknown){'Indisponible'}else{[regex]::Unescape('D\u00e9marrer')}
+    $restartButton.Enabled=$stopButton.Enabled=($state -eq 'ACTIF')
+    $startMenuItem.Enabled=$start.Enabled
     Write-LapinouDiagnostic $script:lapinouDiagnosticRaw
     Update-LapinouOverview $issues $context
 }
 
 $start = New-Object Windows.Forms.Button
-$start.Add_Click({
+function Start-LapinouEngineManually {
     $script:watchEngine = $true
     $engineWatchItem.Checked = $true
     $script:engineMisses = 0
     Reset-LapinouDelay 'engine'
     Start-ManagedEngine
     Refresh-Status
-})
+    if($script:engineUnknown -or (!$script:engineProcess -and $lightEngine.Text -ne 'MOTEUR ACTIF')){
+        [void][Windows.Forms.MessageBox]::Show('Lancement non confirme. Consulte le journal de surveillance.','Lapinou')
+    }
+}
+$start.Add_Click({Start-LapinouEngineManually})
 $form.Controls.Add($start)
 
 $refresh = New-Object Windows.Forms.Button
@@ -296,7 +382,7 @@ $form.Controls.Add($reduce)
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Application
-$tray.Text = "Lapinou V4.9 - CMR47"
+$tray.Text = "Lapinou V4.10 - CMR47"
 $tray.Visible = !$env:LAPINOU_TEST_ID
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
@@ -374,7 +460,7 @@ $restartButton = New-Object Windows.Forms.Button
 $restartButton.Add_Click({
     try {
         if (Stop-LapinouEngine) {
-            $start.PerformClick()
+            Start-LapinouEngineManually
         }
         Refresh-Status
     } catch {
@@ -594,8 +680,8 @@ $form.Controls.Add($repairButton)
 
 $repairMenu = New-Object Windows.Forms.ContextMenuStrip
 
-$item = $repairMenu.Items.Add("Demarrer le moteur")
-$item.Add_Click({
+$startMenuItem = $repairMenu.Items.Add("Demarrer le moteur local")
+$startMenuItem.Add_Click({
     $start.PerformClick()
 })
 
@@ -858,7 +944,7 @@ $watchLogItem.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList ('"' + $script:watchLog + '"')
 })
-Write-LapinouWatchLog 'Interface V4.9 lancee.'
+Write-LapinouWatchLog 'Interface V4.10 lancee.'
 
 $flutterButton = New-Object Windows.Forms.Button
 $flutterButton.Add_Click({
@@ -870,12 +956,31 @@ $flutterButton.Add_Click({
 })
 $form.Controls.Add($flutterButton)
 
-# V4.9 : tableau de surveillance independant du gestionnaire de projets existant.
+# V4.10 : tableau de surveillance independant du gestionnaire de projets existant.
 . "$PSScriptRoot\Lapinou-Surveillance.ps1"
 # Signal interprocessus : une seconde invocation demande a la premiere de se montrer.
 $updateCloseEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,(Get-LapinouObjectName 'LapinouCloseForUpdate31'))
 . "$PSScriptRoot\Lapinou-Ollama.ps1"
 Initialize-LapinouTheme
+$script:desk.RunnerStart.Add_Click({Start-LapinouRunner})
+$script:desk.RunnerJobs.Add_Click({
+    try {
+        $cfg=Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+        $registration=Get-Content -LiteralPath (Join-Path $cfg.RunnerRoot '.runner') -Raw | ConvertFrom-Json
+        if($registration.gitHubUrl -notmatch '^https://github\.com/([a-z0-9_.-]+/Cmr47)/?$'){throw 'Depot CMR47 non reconnu.'}
+        $url='https://github.com/'+$Matches[1]+'/actions'
+        Start-Process -FilePath $url
+    }catch{[void][Windows.Forms.MessageBox]::Show('Impossible d ouvrir le suivi GitHub. Verifie la configuration CMR47.','Lapinou')}
+})
+$runnerTimer=[Windows.Forms.Timer]::new()
+$runnerTimer.Interval=5000
+$runnerTimer.Add_Tick({Update-LapinouRunner})
+if(!$env:LAPINOU_TEST_ID){$runnerTimer.Start()}
+$form.Add_Disposed({
+    $runnerTimer.Stop()
+    $runnerTimer.Dispose()
+    if($script:runnerLaunch){$script:runnerLaunch.Dispose()}
+})
 $form.ResumeLayout($true)
 # LapinouBackgroundUpdates40
 $script:lapinouUpdateWorker=$null
@@ -1047,9 +1152,13 @@ $form.Add_Shown({
         if($status.Visible -or !$script:desk.Summary.Visible -or !$script:desk.Rows.Count){throw 'Synthese'}
         $form.Size=$form.MinimumSize
         foreach($button in $script:desk.Buttons){
+            if(!$script:desk.Tips.GetToolTip($button)){throw ('Aide absente : '+$button.Text)}
             if(!$button.Visible -or !$button.Parent.ClientRectangle.Contains($button.Bounds)){throw ('Hors cadre : '+$button.Text)}
             if($button.Tag.Role -eq 'Rail' -and $form.Controls.GetChildIndex($button) -gt $form.Controls.GetChildIndex($script:desk.Rail)){throw ('Bouton masque : '+$button.Text)}
         }
+        if($script:desk.RunnerStart.Enabled -or $script:desk.RunnerState -ne 'Missing'){throw 'Service actif en profil isole'}
+        if($script:desk.RunnerStatus.Bounds.IntersectsWith($script:desk.RunnerStart.Bounds) -or
+           $script:desk.Report.Bounds.IntersectsWith($script:desk.RunnerStart.Bounds)){throw 'Chevauchement du service GitHub'}
         $projectsButton.PerformClick()
         if(!$script:projectsProbe -or !$script:projectsProbe.WaitForExit(15000) -or $script:projectsProbe.ExitCode -ne 0){throw 'Mes projets en echec'}
         $contextButton.PerformClick()

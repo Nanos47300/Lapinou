@@ -170,7 +170,7 @@ function Set-LapinouControlTheme($control,$p){
     if($control.IsDisposed){return}
     if($control -is [Windows.Forms.Form]){
         $control.BackColor=$p.Base;$control.ForeColor=$p.Ink
-        $control.Text=$control.Text -replace '(?i)^Lapinou(?: V?\d+\.\d+(?:\.\d+)?)?(?= -)','Lapinou V4.9'
+        $control.Text=$control.Text -replace '(?i)^Lapinou(?: V?\d+\.\d+(?:\.\d+)?)?(?= -)','Lapinou V4.10'
     }elseif($control -is [Windows.Forms.Button]){
         $control.UseVisualStyleBackColor=$false
         $control.FlatStyle='Flat'
@@ -370,11 +370,14 @@ function Resize-LapinouDesk {
         $card.Dot.SetBounds(14,39,19,30)
         $card.Value.SetBounds(35,37,$cw-40,33)
     }
-    $d.Report.SetBounds($x,286,$w,$height-375)
+    $d.Report.SetBounds($x,286,$w,$height-420)
     $d.CheckedAt.SetBounds($w-232,13,214,32)
     $d.Rule.SetBounds(18,56,$w-36,1)
     foreach($box in $status,$d.Summary){$box.SetBounds(18,68,$w-36,$d.Report.Height-82)}
-    $d.EngineTitle.SetBounds($x,$height-70,136,44)
+    $d.RunnerStatus.SetBounds($x,$height-123,$w-359,42)
+    $d.RunnerStart.SetBounds($width-378,$height-123,180,42)
+    $d.RunnerJobs.SetBounds($width-188,$height-123,162,42)
+    $d.EngineTitle.SetBounds($x,$height-70,146,44)
     $start.SetBounds($width-502,$height-70,146,44)
     $restartButton.SetBounds($width-346,$height-70,170,44)
     $stopButton.SetBounds($width-166,$height-70,140,44)
@@ -442,7 +445,7 @@ function Initialize-LapinouTheme {
     finally{$writer.Dispose();$png.Dispose()}
     $d.Brand=New-DeskLabel $d.Rail 'Lapinou' 27 'Segoe UI Semibold'
     $d.Brand.SetBounds(88,15,136,36)
-    $d.Version=New-DeskLabel $d.Rail 'VERSION  4.9' 11 'Segoe UI Semibold'
+    $d.Version=New-DeskLabel $d.Rail 'VERSION  4.10' 11 'Segoe UI Semibold'
     $d.Version.SetBounds(91,50,126,21)
     $d.Tools=New-DeskLabel $d.Rail 'ESPACE DE TRAVAIL' 12 'Segoe UI Semibold'
     $d.Tools.SetBounds(23,95,190,20)
@@ -454,12 +457,12 @@ function Initialize-LapinouTheme {
     $ai.Add_Click({Show-LapinouAi})
     $d.Theme=New-DeskButton
     Set-DeskButton $projectsButton 'Mes projets' 0xE8B7 Rail
-    Set-DeskButton $monitorButton 'Surveillance' 0xE9D9 Rail
-    Set-DeskButton $flutterButton 'Hot reload / Flutter' 0xE945 Rail
+    Set-DeskButton $monitorButton 'Suivi des projets' 0xE9D9 Rail
+    Set-DeskButton $flutterButton 'Tester avec Flutter' 0xE945 Rail
     Set-DeskButton $buildButton 'Compiler et publier' 0xE898 Rail
     Set-DeskButton $ai 'Assistant Ollama' 0xE8F2 Rail
     Set-DeskButton $repairButton ([regex]::Unescape('R\u00e9parer Lapinou')) 0xE90F Rail
-    Set-DeskButton $updateButton ([regex]::Unescape('Mises \u00e0 jour')) 0xE895 Rail
+    Set-DeskButton $updateButton ([regex]::Unescape('Mise \u00e0 jour Lapinou')) 0xE895 Rail
     Set-DeskButton $d.Theme ([regex]::Unescape('Th\u00e8me')) 0xE708 Rail
     Set-DeskButton $reduce ([regex]::Unescape('R\u00e9duire')) 0xE921 Rail
     $y=120
@@ -488,7 +491,7 @@ function Initialize-LapinouTheme {
     $heading.SetBounds(252,33,310,45)
     Set-DeskButton $contextButton 'Mode Web' 0xE8AB Mode
     Set-DeskButton $refresh 'Actualiser' 0xE72C Normal
-    $labels=@('Moteur','Ollama  /  IA','AutoDebug',([regex]::Unescape('T\u00e9l\u00e9phone  /  ADB')),'Flutter','Journal')
+    $labels=@('Moteur local','Ollama  /  IA','AutoDebug',([regex]::Unescape('T\u00e9l\u00e9phone  /  ADB')),'Flutter','Journal')
     $icons=@(0xE7E8,0xE8BD,0xEBE8,0xE8EA,0xE943,0xE8A5)
     for($i=0;$i -lt $d.Lights.Count;$i++){
         $model=$d.Lights[$i]
@@ -531,15 +534,42 @@ function Initialize-LapinouTheme {
     $status.Font=New-DeskFont 14 Consolas
     $status.BorderStyle='None'
     $status.AccessibleName='Diagnostic complet'
-    $d.EngineTitle=New-DeskLabel $form 'Moteur' 19 'Segoe UI Semibold'
+    $d.RunnerStatus=New-DeskLabel $form 'GitHub' 16 'Segoe UI Semibold'
+    $d.RunnerStart=New-DeskButton
+    $d.RunnerJobs=New-DeskButton
+    Set-DeskButton $d.RunnerStart 'Lancer GitHub' 0xE768 Primary
+    Set-DeskButton $d.RunnerJobs ([regex]::Unescape('Voir les t\u00e2ches')) 0xE8A7 Normal
+    $d.EngineTitle=New-DeskLabel $form 'Moteur local' 17 'Segoe UI Semibold'
     Set-DeskButton $start ([regex]::Unescape('D\u00e9marrer')) 0xE768 Primary
     Set-DeskButton $restartButton ([regex]::Unescape('Red\u00e9marrer')) 0xE777 Normal
     Set-DeskButton $stopButton ([regex]::Unescape('Arr\u00eater')) 0xE71A Stop
     $d.Tips=[Windows.Forms.ToolTip]::new()
+    $d.Tips.InitialDelay=350
+    $d.Tips.ReshowDelay=100
+    $d.Tips.AutoPopDelay=16000
+    $d.Tips.ShowAlways=$true
+    $d.Tips.SetToolTip($projectsButton,([regex]::Unescape('Choisir un projet, ouvrir ses fichiers ou ex\u00e9cuter ses commandes.')))
+    $d.Tips.SetToolTip($monitorButton,([regex]::Unescape('Consulter les contr\u00f4les des projets surveill\u00e9s et leurs journaux.')))
+    $d.Tips.SetToolTip($flutterButton,([regex]::Unescape('Tester les changements dans une session Flutter sans publier de version.')))
+    $d.Tips.SetToolTip($buildButton,([regex]::Unescape('Choisir entre compiler une APK et publier le portail ou une APK officielle. Une confirmation sera demand\u00e9e.')))
+    $d.Tips.SetToolTip($repairButton,([regex]::Unescape('Acc\u00e9der aux outils de diagnostic du moteur, du t\u00e9l\u00e9phone et des services locaux.')))
+    $d.Tips.SetToolTip($updateButton,([regex]::Unescape('V\u00e9rifier les mises \u00e0 jour de Lapinou et retrouver les sauvegardes.')))
+    $d.Tips.SetToolTip($refresh,([regex]::Unescape('Relire les \u00e9tats du PC et de GitHub sans red\u00e9marrer les services.')))
+    $d.Tips.SetToolTip($d.Simple,([regex]::Unescape('Afficher uniquement les points \u00e0 v\u00e9rifier.')))
+    $d.Tips.SetToolTip($d.Full,([regex]::Unescape('Afficher le diagnostic d\u00e9taill\u00e9 et le dernier contr\u00f4le du projet.')))
+    $d.Tips.SetToolTip($journal,([regex]::Unescape('Ouvrir le journal de surveillance de Lapinou dans le Bloc-notes.')))
+    $d.Tips.SetToolTip($d.RunnerStatus,([regex]::Unescape('Un travail en cours indique une t\u00e2che GitHub sur ce PC. En attente signifie que le service tourne sans t\u00e2che locale. Voir les t\u00e2ches confirme le r\u00e9sultat sur GitHub.')))
+    $d.Tips.SetToolTip($d.RunnerStart,([regex]::Unescape('D\u00e9marrer Lapinou-D en arri\u00e8re-plan. Il pourra ex\u00e9cuter les t\u00e2ches CMR47 en attente, y compris les publications.')))
+    $d.Tips.SetToolTip($d.RunnerJobs,([regex]::Unescape('Ouvrir GitHub Actions pour suivre les tests et les publications de CMR47.')))
+    $d.Tips.SetToolTip($d.EngineTitle,([regex]::Unescape('Le moteur local synchronise le projet. Le service GitHub ci-dessus traite les t\u00e2ches en attente.')))
+    $d.Tips.SetToolTip($start,([regex]::Unescape('Lancer la synchronisation locale et sa surveillance. Le service GitHub dispose de son propre bouton.')))
+    $d.Tips.SetToolTip($restartButton,([regex]::Unescape('Arr\u00eater puis relancer le moteur local si aucun processus enfant ne travaille.')))
+    $d.Tips.SetToolTip($stopButton,([regex]::Unescape('Arr\u00eater le moteur local et suspendre sa relance automatique. Le service GitHub reste ind\u00e9pendant.')))
     $d.Tips.SetToolTip($contextButton,'Basculer entre le portail Web et Android')
     $d.Tips.SetToolTip($d.Theme,([regex]::Unescape('Choisir un th\u00e8me pour toutes les fen\u00eatres')))
     $d.Tips.SetToolTip($ai,([regex]::Unescape('F8 pour ouvrir Ollama, F9 pour la m\u00e9moire locale')))
     $d.Tips.SetToolTip($reduce,'Masquer dans la zone de notification')
+    foreach($button in $d.Buttons){$button.AccessibleDescription=$d.Tips.GetToolTip($button)}
     Set-DeskMode (Read-LapinouTheme)
     Start-LapinouWindowThemes $form $true
     Resize-LapinouDesk
