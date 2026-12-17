@@ -4,7 +4,7 @@ if($PSVersionTable.PSVersion.Major -ne 5){throw 'Windows PowerShell 5.1 requis.'
 $repo=Split-Path $PSScriptRoot
 if(!$Installer){$Installer=& "$repo\build\Construire.ps1"}
 $Installer=(Resolve-Path $Installer).Path
-if([IO.Path]::GetFileName($Installer) -cne 'Lapinou-V4.9-Installation.ps1'){throw 'Nom incompatible avec le centre 4.6.'}
+if([IO.Path]::GetFileName($Installer) -cne 'Lapinou-V4.10-Installation.ps1'){throw 'Nom incompatible avec le centre 4.6.'}
 $id=[guid]::NewGuid().ToString('N')
 $temp=Join-Path $repo "Lapinou Test $id"
 $env:LAPINOU_TEST_ID=$id
@@ -111,6 +111,7 @@ try {
     }
     Reset-LapinouDelay 'test'
     Assert (Test-LapinouDue 'test') 'Reset temporisation'
+    & "$PSScriptRoot\RunnerState.ps1"
     & "$PSScriptRoot\Simulation.ps1" $temp $root
     $complete=$true
 }finally{

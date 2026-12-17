@@ -54,7 +54,7 @@ if (!$locked) {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V4.9 - Serveur - $name"
+$window.Text = "Lapinou V4.10 - Serveur - $name"
 $window.ClientSize = [Drawing.Size]::new(760,470)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
