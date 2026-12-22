@@ -1,48 +1,97 @@
-"""Poll the dedicated Git branch. Only generate proposals, never execute them."""
+"""Windows public-test mailbox. No generated code is executed."""
 import json
+import logging
+from logging.handlers import RotatingFileHandler
+import msvcrt
+import os
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
+from ollama_probe import request, MODEL
 
 ROOT = Path(__file__).resolve().parents[1]
-REF = "refs/remotes/origin/passerelle-ollama-v1"
 BRANCH = "passerelle-ollama-v1"
+REF = "refs/remotes/origin/" + BRANCH
+STATE = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "bridge-test"
+STATE.mkdir(parents=True, exist_ok=True)
+URL = "https://github.com/Nanos47300/Lapinou.git"
 
 def git(*args):
-    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True, encoding="utf-8").strip()
+    return subprocess.check_output(["git", "-C", str(ROOT), *args],
+        encoding="utf-8", stderr=subprocess.STDOUT, timeout=90,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).strip()
 
 def poll():
-    git("fetch", "origin", BRANCH)
+    if git("branch", "--show-current") != BRANCH or git("remote", "get-url", "origin") != URL:
+        raise RuntimeError("Unexpected branch or remote")
+    git("fetch", "origin", "refs/heads/" + BRANCH + ":" + REF)
+    # Never merge remote executable code automatically. Require manual update.
+    if git("rev-list", "--count", REF + "..HEAD") != "0":
+        raise RuntimeError("Local commits pending: inspect and push manually")
     for path in git("ls-tree", "-r", "--name-only", REF, "--", "bridge/inbox").splitlines():
         if not re.fullmatch(r"bridge/inbox/TEST-[0-9]+\.json", path):
             continue
         name = Path(path).stem
         report = "bridge/outbox/" + name + ".json"
-        if report in git("ls-tree", "-r", "--name-only", REF, "--", report).splitlines():
+        if git("ls-tree", "-r", "--name-only", REF, "--", report):
             continue
-        if git("branch", "--show-current") != BRANCH:
-            raise RuntimeError("Wrong branch")
-        git("merge", "--ff-only", REF)
-        mission = json.loads(git("show", REF + ":" + path))
-        if mission.get("id") != name or mission.get("public_test") is not True:
+        raw = git("show", REF + ":" + path)
+        if len(raw) > 4000:
             continue
-        target = ROOT / report
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists():
-            subprocess.run([sys.executable, str(ROOT / "bridge/mission.py"), str(ROOT / path), "--report", str(target)], check=True)
-        git("add", "--", report)
-        git("commit", "--only", "-m", "Report " + name, "--", report)
-        git("push", "origin", "HEAD:refs/heads/" + BRANCH)
-        print("Published", name, flush=True)
+        mission = json.loads(raw)
+        instruction = mission.get("instruction")
+        if mission.get("id") != name or mission.get("public_test") is not True or not isinstance(instruction, str) or not instruction.strip():
+            continue
+        # Public input is untrusted; no local files, tools or secrets are provided.
+        cache = STATE / (name + ".json")
+        if cache.exists():
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+            if saved["input"] != raw:
+                raise RuntimeError("Mission changed after processing")
+        else:
+            result = request("/api/generate", {"model": MODEL, "stream": False,
+                "prompt": "Proposition de code fictif uniquement, en francais. " + instruction,
+                "options": {"num_ctx": 4096, "num_predict": 512, "temperature": 0.1}})
+            if not result.get("done") or not result.get("response", "").strip():
+                raise RuntimeError("Incomplete response")
+            saved = {"input": raw, "report": {"mission_id": name, "model": MODEL,
+                "status": "proposal_only", "response": result["response"]}}
+            temp = cache.with_suffix(".tmp")
+            temp.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+            temp.replace(cache)
+        # Keep reports local until manually reviewed; public repo is not a trusted channel.
+        logging.info("Report ready for review: %s", cache)
+        print("Report ready for review:", cache, flush=True)
+
+def main():
+    lock = (STATE / "instance.lock").open("a+b")
+    lock.seek(0)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        print("Already running")
+        lock.close()
+        return
+    logging.basicConfig(level=logging.INFO, handlers=[RotatingFileHandler(
+        STATE / "bridge.log", maxBytes=500000, backupCount=2, encoding="utf-8")],
+        format="%(asctime)s %(levelname)s %(message)s")
+    delay = 30
+    try:
+        while True:
+            try:
+                poll()
+                delay = 30
+            except Exception as exc:
+                logging.warning("Retry: %s", type(exc).__name__)
+                print("Retry:", type(exc).__name__, flush=True)
+                delay = min(delay * 2, 300)
+            time.sleep(delay)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        lock.close()
 
 if __name__ == "__main__":
-    print("Public test mailbox started. Ctrl+C to stop.", flush=True)
-    while True:
-        try:
-            poll()
-        except Exception as exc:
-            print("Stopped:", exc, flush=True)
-            sys.exit(1)
-        time.sleep(30)
+    main()
