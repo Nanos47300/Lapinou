@@ -21,7 +21,8 @@ URL = "https://github.com/Nanos47300/Lapinou.git"
 def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args],
         encoding="utf-8", stderr=subprocess.STDOUT, timeout=90,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).strip()
+        creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"}).strip()
 
 def poll():
     if git("branch", "--show-current") != BRANCH or git("remote", "get-url", "origin") != URL:
@@ -63,7 +64,8 @@ def poll():
             temp.replace(cache)
         # Keep reports local until manually reviewed; public repo is not a trusted channel.
         logging.info("Report ready for review: %s", cache)
-        print("Report ready for review:", cache, flush=True)
+        if sys.stdout is not None:
+            print("Report ready for review:", cache, flush=True)
 
 def main():
     lock = (STATE / "instance.lock").open("a+b")
@@ -77,6 +79,7 @@ def main():
     logging.basicConfig(level=logging.INFO, handlers=[RotatingFileHandler(
         STATE / "bridge.log", maxBytes=500000, backupCount=2, encoding="utf-8")],
         format="%(asctime)s %(levelname)s %(message)s")
+    logging.info("Mailbox started")
     delay = 30
     try:
         while True:
@@ -85,7 +88,8 @@ def main():
                 delay = 30
             except Exception as exc:
                 logging.warning("Retry: %s", type(exc).__name__)
-                print("Retry:", type(exc).__name__, flush=True)
+                if sys.stdout is not None:
+                    print("Retry:", type(exc).__name__, flush=True)
                 delay = min(delay * 2, 300)
             time.sleep(delay)
     except KeyboardInterrupt:
