@@ -1,4 +1,4 @@
-﻿"""Lapinou private exchange transport."""
+"""Lapinou private exchange transport."""
 import os
 import subprocess
 from pathlib import Path
@@ -36,6 +36,34 @@ def check():
         raise RuntimeError("Exchange working tree not clean")
 
     git("fetch", "origin", BRANCH)
+
+    ahead = int(git("rev-list", "--count", "origin/main..HEAD"))
+    behind = int(git("rev-list", "--count", "HEAD..origin/main"))
+
+    if ahead:
+        check_private()
+
+        commits = git("rev-list", "origin/main..HEAD").splitlines()
+
+        for commit in commits:
+            files = git(
+                "diff-tree", "--no-commit-id",
+                "--name-only", "-r", commit
+            ).splitlines()
+
+            import re
+
+            if not files or any(
+                not re.fullmatch(r"outbox/TEST-[0-9]+[.]json", f)
+                for f in files
+            ):
+                raise RuntimeError("Unexpected pending commit")
+
+        if behind:
+            raise RuntimeError("Divergent exchange history")
+
+        git("push", "origin", BRANCH)
+
     return True
 
 if __name__ == "__main__":
