@@ -1,0 +1,6 @@
+{
+  "mission_id": "TEST-002",
+  "model": "qwen2.5-coder:7b",
+  "status": "proposal_only",
+  "response": "Voici une proposition de fonction Python qui convertit des millimètres en mètres, accompagnée de trois assertions :\n\n```python\ndef mm_to_m(mm):\n    \"\"\"\n    Convertit des millimètres en mètres.\n\n    :param mm: La valeur en millimètres à convertir.\n    :return: La valeur en mètres.\n    \"\"\"\n    return mm / 1000.0\n\n# Assertions pour tester la fonction\nassert mm_to_m(0) == 0.0, \"La conversion de 0 mm doit être 0.0 m\"\nassert mm_to_m(1000) == 1.0, \"La conversion de 1000 mm doit être 1.0 m\"\nassert mm_to_m(500) == 0.5, \"La conversion de 500 mm doit être 0.5 m\"\n```\n\nCette fonction prend une valeur en millimètres en entrée et la convertit en mètres en divisant par 1000. Les assertions vérifient que la fonction retourne les valeurs correctes pour des entrées simples."
+}
