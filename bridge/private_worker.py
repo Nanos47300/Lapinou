@@ -43,6 +43,22 @@ def run():
 
         if mission_type == "programming_test":
 
+            if mission_id == "TEST-009":
+                expected = (
+                    "Cree une fonction perimetre_rectangle "
+                    "qui refuse les dimensions negatives "
+                    "avec ValueError et cinq tests unittest."
+                )
+
+                if instruction != expected:
+                    continue
+
+                import mission_engine
+
+                mission_engine.execute(mission)
+                continue
+
+
             if mission_id != "TEST-008":
                 continue
 
