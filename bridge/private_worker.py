@@ -1,4 +1,4 @@
-﻿"""Private exchange pilot: proposal only."""
+"""Private exchange pilot: proposal only."""
 import json
 import re
 from pathlib import Path
@@ -37,6 +37,17 @@ def run():
             continue
 
         if not instruction.strip():
+            continue
+
+        mission_type = mission.get("type", "proposal")
+
+        if mission_type == "programming_test":
+            print("PROGRAMMING MISSION RECEIVED:", mission_id)
+            print("Automatic execution not enabled yet")
+            continue
+
+        if mission_type != "proposal":
+            print("UNKNOWN MISSION TYPE:", mission_id)
             continue
 
         print("Processing:", mission_id)
