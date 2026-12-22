@@ -103,6 +103,30 @@ function Get-LapinouRunnerState {
     } catch {return 'Unknown'}
 }
 
+# Read-only bridge status; never start or stop the autonomous worker.
+function Get-LapinouBridgeSummary {
+    $file=Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test\status.json'
+    try {
+        if(!(Test-Path -LiteralPath $file -PathType Leaf)){return 'Passerelle : inconnue'}
+        $s=Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json
+        $age=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-[double]$s.updated_at
+        $process=Get-Process -Id ([int]$s.pid) -ErrorAction SilentlyContinue
+        if(!$process -or $process.ProcessName -ne 'pythonw'){return 'Passerelle : processus absent'}
+        $label=switch([string]$s.phase){
+            'polling' {'Recherche missions'}
+            'private_exchange' {'Traitement / echanges'}
+            'report_delivery' {'Envoi rapports'}
+            'generating' {'Generation'}
+            'waiting' {'En attente'}
+            'retrying' {'Nouvel essai'}
+            'stopped' {'Arretee'}
+            default {'Etat inconnu'}
+        }
+        if($age -gt 120){$label+=' (etat ancien, a verifier)'}
+        return ('Passerelle : '+$label)
+    } catch {return 'Passerelle : etat illisible'}
+}
+
 function Update-LapinouRunner {
     $desk=$script:desk
     $state=Get-LapinouRunnerState
@@ -128,7 +152,7 @@ function Update-LapinouRunner {
     $desk.RunnerStart.Enabled=$state -in 'Off','Failed'
     $desk.RunnerStart.Text=if($state -eq 'Failed'){'Relancer GitHub'}else{'Lancer GitHub'}
     $desk.RunnerStatus.AccessibleName=$desk.RunnerStatus.Text
-    $form.Text='Lapinou V4.10 - CMR47  |  '+$desk.RunnerStatus.Text
+    $form.Text='Lapinou V4.10 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
     $tray.Text='Lapinou  |  '+$desk.RunnerStatus.Text
     $desk.RunnerState=$state
 }
@@ -166,6 +190,7 @@ function Refresh-Status {
         "Version Lapinou : 4.10"
         "Moteur Lapinou : $state"
         $script:desk.RunnerStatus.Text
+        (Get-LapinouBridgeSummary)
         "Ollama : $ollama"
         "Actualisation : $(Get-Date -Format HH:mm:ss)"
         ""
