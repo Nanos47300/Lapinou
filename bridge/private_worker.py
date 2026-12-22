@@ -41,6 +41,11 @@ def run():
 
         mission_type = mission.get("type", "proposal")
 
+        if mission_type == "cmr47_inventory_v1":
+            import project_inventory
+            project_inventory.execute(mission)
+            continue
+
         if mission_type == "programming_test_v2":
 
             import mission_engine_v2
