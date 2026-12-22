@@ -41,6 +41,13 @@ def run():
 
         mission_type = mission.get("type", "proposal")
 
+        if mission_type == "programming_test_v2":
+
+            import mission_engine_v2
+
+            mission_engine_v2.execute(mission)
+            continue
+
         if mission_type == "repair_test":
 
             if mission_id != "TEST-010":
