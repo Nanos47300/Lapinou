@@ -1,4 +1,4 @@
-﻿"""Lapinou programming pipeline V1."""
+"""Lapinou programming pipeline V1."""
 import json
 import hashlib
 import time
@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import workspace
 import programmer
 import runner
+import static_audit
 
 def execute(mission_id, instruction):
 
@@ -24,7 +25,7 @@ def execute(mission_id, instruction):
 
     report = {
         "mission_id": mission_id,
-        "pipeline_version": "1.0",
+        "pipeline_version": "1.1",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "status": "started",
         "files": [],
@@ -46,6 +47,12 @@ def execute(mission_id, instruction):
             report["sha256"][name] = hashlib.sha256(
                 target.read_bytes()
             ).hexdigest()
+
+        report["status"] = "auditing"
+        report["audit"] = static_audit.audit(mission_id)
+
+        if report["audit"]["status"] != "passed":
+            raise RuntimeError("Static audit rejected source")
 
         report["status"] = "testing"
 
