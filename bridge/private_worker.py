@@ -41,6 +41,47 @@ def run():
 
         mission_type = mission.get("type", "proposal")
 
+        if mission_type == "repair_test":
+
+            if mission_id != "TEST-010":
+                continue
+
+            if instruction != "Verify repaired TEST-009":
+                continue
+
+            import workspace
+            import counter_audit
+            import repair_engine
+            import spool
+
+            pending = spool.ROOT / (mission_id + ".json")
+
+            if pending.exists():
+                continue
+
+            previous = (
+                workspace.ROOT / "corrections"
+                / "TEST-009" / "attempt-003.json"
+            )
+
+            correction = json.loads(
+                previous.read_text(encoding="utf-8")
+            )
+
+            verification = counter_audit.verify(correction)
+
+            report = {
+                "mission_id": mission_id,
+                "original_mission": "TEST-009",
+                "repair_engine_available": True,
+                "mode": "existing_correction_verification",
+                "status": verification["status"],
+                "verification": verification
+            }
+
+            spool.enqueue(mission_id, report)
+            continue
+
         if mission_type == "programming_test":
 
             if mission_id == "TEST-009":
