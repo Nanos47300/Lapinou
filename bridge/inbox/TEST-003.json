@@ -1,0 +1,5 @@
+{
+  "id": "TEST-003",
+  "public_test": true,
+  "instruction": "Propose une fonction Python convertissant des minutes en secondes avec trois assertions. Réponse courte en français."
+}
