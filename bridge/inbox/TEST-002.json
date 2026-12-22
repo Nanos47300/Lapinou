@@ -1,0 +1,5 @@
+{
+  "id": "TEST-002",
+  "public_test": true,
+  "instruction": "Propose une fonction Python convertissant des millimetres en metres, avec trois assertions. Ne lis aucun fichier et ne lance aucune commande."
+}
