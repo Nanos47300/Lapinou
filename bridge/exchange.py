@@ -41,3 +41,72 @@ def check():
 if __name__ == "__main__":
     check()
     print("EXCHANGE CONNECTION OK")
+
+def check_private():
+    import json
+
+    result = subprocess.check_output(
+        ["gh", "repo", "view",
+         "Nanos47300/Lapinou-Exchange",
+         "--json", "visibility"],
+        encoding="utf-8",
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=30,
+        env={**os.environ, "GH_PROMPT_DISABLED": "1"}
+    )
+
+    if json.loads(result).get("visibility") != "PRIVATE":
+        raise RuntimeError("SECURITY: Repository not private")
+
+    return True
+
+
+def receive():
+    check_private()
+    check()
+    git("merge", "--ff-only", "origin/main")
+
+    inbox = ROOT / "inbox"
+
+    if not inbox.exists():
+        return []
+
+    return sorted(inbox.glob("TEST-*.json"))
+
+
+def send_report(mission_id, report):
+    import json
+    import re
+
+    if not re.fullmatch(r"TEST-[0-9]+", mission_id):
+        raise ValueError("Invalid mission ID")
+
+    check_private()
+    check()
+    git("merge", "--ff-only", "origin/main")
+
+    outbox = ROOT / "outbox"
+    outbox.mkdir(exist_ok=True)
+
+    target = outbox / (mission_id + ".json")
+
+    payload = json.dumps(
+        report, ensure_ascii=False, indent=2
+    )
+
+    if target.exists():
+        if target.read_text(encoding="utf-8") == payload:
+            return False
+        raise RuntimeError("Report already exists")
+
+    target.write_text(payload, encoding="utf-8")
+
+    git("add", "outbox/" + mission_id + ".json")
+    git("commit", "-m", "Report " + mission_id)
+
+    check_private()
+    git("push", "origin", "main")
+
+    return True
