@@ -42,8 +42,24 @@ def run():
         mission_type = mission.get("type", "proposal")
 
         if mission_type == "programming_test":
-            print("PROGRAMMING MISSION RECEIVED:", mission_id)
-            print("Automatic execution not enabled yet")
+
+            if mission_id != "TEST-008":
+                continue
+
+            if instruction != "Diagnostic pipeline":
+                continue
+
+            import mission_engine
+            import spool
+
+            report = {
+                "mission_id": mission_id,
+                "status": "pipeline_connected",
+                "test_only": True,
+                "automatic_execution": False
+            }
+
+            spool.enqueue(mission_id, report)
             continue
 
         if mission_type != "proposal":
