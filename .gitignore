@@ -1,0 +1,6 @@
+
+# Lapinou V2 local state
+repair_attempts_v2.sqlite3
+repair_attempts_v2.sqlite3-*
+*.v2-backup
+__pycache__/

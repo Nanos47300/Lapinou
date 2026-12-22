@@ -1,9 +1,10 @@
-﻿"""Controlled generic repair orchestration V2."""
+"""Controlled generic repair orchestration V2."""
 
 import specifications
 import louis_v2
 import benoit_v2
 import counter_audit_v2
+import attempt_budget
 
 MAX_ATTEMPTS = 3
 
@@ -80,7 +81,15 @@ def execute(mission_id):
             report["reason"] = verdict
             return report
 
-        for number in range(1, MAX_ATTEMPTS + 1):
+        for _ in range(MAX_ATTEMPTS):
+
+            number = attempt_budget.reserve(
+                mission_id, digest
+            )
+
+            if number is None:
+                report["reason"] = "persistent_budget_exhausted"
+                return report
 
             attempt = {"number": number}
             report["attempts"].append(attempt)
