@@ -1,0 +1,75 @@
+﻿"""Private exchange pilot: proposal only."""
+import json
+import re
+from pathlib import Path
+import exchange
+from ollama_probe import request, MODEL
+
+def run():
+    for path in exchange.receive():
+        mission_id = path.stem
+
+        if not re.fullmatch(r"TEST-[0-9]+", mission_id):
+            continue
+
+        target = exchange.ROOT / "outbox" / path.name
+
+        if target.exists():
+            print("Already processed:", mission_id)
+            continue
+
+        if path.is_symlink() or path.stat().st_size > 4000:
+            continue
+
+        mission = json.loads(
+            path.read_text(encoding="utf-8-sig")
+        )
+
+        instruction = mission.get("instruction")
+
+        if mission.get("id") != mission_id:
+            continue
+
+        if mission.get("public_test") is not True:
+            continue
+
+        if not isinstance(instruction, str):
+            continue
+
+        if not instruction.strip():
+            continue
+
+        print("Processing:", mission_id)
+
+        result = request("/api/generate", {
+            "model": MODEL,
+            "stream": False,
+            "prompt": (
+                "Proposition de code fictif uniquement. "
+                "Ne demande aucun secret. "
+                "Reponds en francais. " + instruction
+            ),
+            "options": {
+                "num_ctx": 4096,
+                "num_predict": 512,
+                "temperature": 0.1
+            }
+        })
+
+        response = result.get("response", "")
+
+        if not result.get("done") or not response.strip():
+            raise RuntimeError("Incomplete response")
+
+        report = {
+            "mission_id": mission_id,
+            "model": MODEL,
+            "status": "proposal_only",
+            "response": response
+        }
+
+        exchange.send_report(mission_id, report)
+        print("REPORT SENT:", mission_id)
+
+if __name__ == "__main__":
+    run()
