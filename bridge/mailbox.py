@@ -24,6 +24,15 @@ def git(*args):
         creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"}).strip()
 
+def write_status(phase, delay=0, error=None):
+    """Local heartbeat without mission content or credentials."""
+    target = STATE / "status.json"
+    temp = target.with_suffix(".tmp")
+    temp.write_text(json.dumps({"phase": phase, "pid": os.getpid(),
+        "updated_at": time.time(), "retry_seconds": delay,
+        "error": error}), encoding="utf-8")
+    temp.replace(target)
+
 def poll():
     if git("branch", "--show-current") != BRANCH or git("remote", "get-url", "origin") != URL:
         raise RuntimeError("Unexpected branch or remote")
@@ -52,6 +61,7 @@ def poll():
             if saved["input"] != raw:
                 raise RuntimeError("Mission changed after processing")
         else:
+            write_status("generating")
             result = request("/api/generate", {"model": MODEL, "stream": False,
                 "prompt": "Proposition de code fictif uniquement, en francais. " + instruction,
                 "options": {"num_ctx": 4096, "num_predict": 512, "temperature": 0.1}})
@@ -63,9 +73,9 @@ def poll():
             temp.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
             temp.replace(cache)
         # Keep reports local until manually reviewed; public repo is not a trusted channel.
-        logging.info("Report ready for review: %s", cache)
-        if sys.stdout is not None:
-            print("Report ready for review:", cache, flush=True)
+            logging.info("Report ready for review: %s", cache)
+            if sys.stdout is not None:
+                print("Report ready for review:", cache, flush=True)
 
 def main():
     lock = (STATE / "instance.lock").open("a+b")
@@ -73,7 +83,8 @@ def main():
     try:
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
-        print("Already running")
+        if sys.stdout is not None:
+            print("Already running")
         lock.close()
         return
     logging.basicConfig(level=logging.INFO, handlers=[RotatingFileHandler(
@@ -81,21 +92,32 @@ def main():
         format="%(asctime)s %(levelname)s %(message)s")
     logging.info("Mailbox started")
     delay = 30
+    last_error = None
     try:
         while True:
             try:
+                write_status("polling")
                 poll()
+                if last_error is not None:
+                    logging.info("Mailbox recovered")
+                last_error = None
                 delay = 30
+                write_status("waiting", delay)
             except Exception as exc:
-                logging.warning("Retry: %s", type(exc).__name__)
-                if sys.stdout is not None:
-                    print("Retry:", type(exc).__name__, flush=True)
+                error = type(exc).__name__
+                if error != last_error:
+                    logging.warning("Retry: %s", error)
+                last_error = error
                 delay = min(delay * 2, 300)
+                write_status("retrying", delay, error)
             time.sleep(delay)
     except KeyboardInterrupt:
         pass
     finally:
-        lock.close()
+        try:
+            write_status("stopped")
+        finally:
+            lock.close()
 
 if __name__ == "__main__":
     main()
