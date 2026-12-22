@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from ollama_probe import request, MODEL
 import private_worker
+import delivery
 
 ROOT = Path(__file__).resolve().parents[1]
 BRANCH = "passerelle-ollama-v1"
@@ -99,6 +100,10 @@ def main():
             try:
                 write_status("polling")
                 poll()
+                write_status("private_exchange")
+                write_status("report_delivery")
+                delivery.deliver_pending()
+
                 write_status("private_exchange")
                 private_worker.run()
                 if last_error is not None:
