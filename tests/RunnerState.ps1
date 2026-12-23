@@ -6,7 +6,7 @@ $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$null,[ref]
 if($errors){throw 'Interface illisible'}
 foreach($fn in $ast.FindAll({param($n)
     $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
-    $n.Name -in 'Get-LapinouRunnerState','Update-LapinouRunner'
+    $n.Name -in 'Get-LapinouRunnerState','Get-LapinouBridgeSummary','Update-LapinouRunner'
 },$true)){. ([scriptblock]::Create($fn.Extent.Text))}
 $project='C:\Fixtures\project'
 $config='settings.json'

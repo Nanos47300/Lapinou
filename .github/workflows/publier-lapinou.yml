@@ -36,13 +36,13 @@ jobs:
           & .\tests\Windows47.ps1 -Installer $file
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
         with:
-          subject-path: dist/Lapinou-V4.10-Installation.ps1
+          subject-path: dist/Lapinou-V4.11-Installation.ps1
       - name: Verifier la provenance et publier sans remplacer une version
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $file = 'dist/Lapinou-V4.10-Installation.ps1'
+          $file = 'dist/Lapinou-V4.11-Installation.ps1'
           gh attestation verify $file --repo Nanos47300/Lapinou --signer-workflow Nanos47300/Lapinou/.github/workflows/publier-lapinou.yml --source-ref refs/heads/main --deny-self-hosted-runners
           if ($LASTEXITCODE) { throw 'Attestation non confirmee' }
-          gh release create v4.10 $file --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Lapinou V4.10" --notes "Lapinou V4.10 pour Windows PowerShell 5.1. Moteur local et service GitHub distincts. Etat du travail sur le PC, suivi des taches, commandes explicites et aide au survol."
+          gh release create v4.11 $file --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Lapinou V4.11" --notes "Lapinou V4.11 pour Windows PowerShell 5.1. Moteur local et service GitHub distincts. Etat du travail sur le PC, suivi des taches, commandes explicites et aide au survol."
