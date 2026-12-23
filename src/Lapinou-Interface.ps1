@@ -28,7 +28,7 @@ if (!$acquired) {
 
 $form = New-Object Windows.Forms.Form
 if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
-$form.Text = "Lapinou V4.10 - CMR47"
+$form.Text = "Lapinou V4.11 - CMR47"
 $form.StartPosition = "CenterScreen"
 
 $form.SuspendLayout()
@@ -167,7 +167,7 @@ function Update-LapinouRunner {
     $desk.RunnerStart.Enabled=$state -in 'Off','Failed'
     $desk.RunnerStart.Text=if($state -eq 'Failed'){'Relancer GitHub'}else{'Lancer GitHub'}
     $desk.RunnerStatus.AccessibleName=$desk.RunnerStatus.Text
-    $form.Text='Lapinou V4.10 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
+    $form.Text='Lapinou V4.11 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
     $tray.Text='Lapinou  |  '+$desk.RunnerStatus.Text
     $desk.RunnerState=$state
 }
@@ -202,7 +202,7 @@ function Refresh-Status {
 
     $lines = @(
         "Projet : CMR47"
-        "Version Lapinou : 4.10"
+        "Version Lapinou : 4.11"
         "Moteur Lapinou : $state"
         $script:desk.RunnerStatus.Text
         (Get-LapinouBridgeSummary)
@@ -422,7 +422,7 @@ $form.Controls.Add($reduce)
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Application
-$tray.Text = "Lapinou V4.10 - CMR47"
+$tray.Text = "Lapinou V4.11 - CMR47"
 $tray.Visible = !$env:LAPINOU_TEST_ID
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
@@ -602,18 +602,18 @@ function Get-Cmr47GitStatus {
         $prefix='--no-optional-locks -C "'+$project+'" '
         $branch = Invoke-LapinouTool $git ($prefix+'branch --show-current')
         $localCommit = Invoke-LapinouTool $git ($prefix+'rev-parse --short HEAD')
-        $remoteCommit = Invoke-LapinouTool $git ($prefix+'rev-parse --short origin/main')
+        $remoteCommit = Invoke-LapinouTool $git ($prefix+'rev-parse --short origin/refonte-permissions-v2')
 
         $localVersion = Get-Content "$project\pubspec.yaml" |
             Where-Object { $_ -match '^version:' } |
             Select-Object -First 1
 
-        $remoteVersion = Invoke-LapinouTool $git ($prefix+'show origin/main:pubspec.yaml') |
+        $remoteVersion = Invoke-LapinouTool $git ($prefix+'show origin/refonte-permissions-v2:pubspec.yaml') |
             Where-Object { $_ -match '^version:' } |
             Select-Object -First 1
 
         $changes = @(Invoke-LapinouTool $git ($prefix+'status --porcelain'))
-        $counts = Invoke-LapinouTool $git ($prefix+'rev-list --left-right --count HEAD...origin/main')
+        $counts = Invoke-LapinouTool $git ($prefix+'rev-list --left-right --count HEAD...origin/refonte-permissions-v2')
 
         $parts = $counts.Trim() -split '\s+'
         $ahead = [int]$parts[0]
@@ -621,8 +621,8 @@ function Get-Cmr47GitStatus {
 
         if ($changes.Count -gt 0) {
             $sync = "MODIFICATIONS LOCALES"
-        } elseif ($branch -ne "main") {
-            $sync = "BRANCHE DIFFERENTE DE MAIN"
+        } elseif ($branch -ne "refonte-permissions-v2") {
+            $sync = "BRANCHE DIFFERENTE DE REFONTE-PERMISSIONS-V2"
         } elseif ($behind -gt 0 -or $ahead -gt 0) {
             $sync = "SYNCHRONISATION NECESSAIRE"
         } else {
@@ -984,7 +984,7 @@ $watchLogItem.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList ('"' + $script:watchLog + '"')
 })
-Write-LapinouWatchLog 'Interface V4.10 lancee.'
+Write-LapinouWatchLog 'Interface V4.11 lancee.'
 
 $flutterButton = New-Object Windows.Forms.Button
 $flutterButton.Add_Click({
@@ -996,7 +996,7 @@ $flutterButton.Add_Click({
 })
 $form.Controls.Add($flutterButton)
 
-# V4.10 : tableau de surveillance independant du gestionnaire de projets existant.
+# V4.11 : tableau de surveillance independant du gestionnaire de projets existant.
 . "$PSScriptRoot\Lapinou-Surveillance.ps1"
 # Signal interprocessus : une seconde invocation demande a la premiere de se montrer.
 $updateCloseEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,(Get-LapinouObjectName 'LapinouCloseForUpdate31'))
