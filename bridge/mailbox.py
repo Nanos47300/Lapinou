@@ -113,6 +113,8 @@ def main():
                 write_status("waiting", delay)
             except Exception as exc:
                 error = type(exc).__name__
+                if isinstance(exc, RuntimeError) and str(exc) in {"Unexpected branch or remote", "Local commits pending: inspect and push manually", "Exchange directory missing", "Unexpected remote", "Unexpected branch", "Exchange working tree not clean", "Unexpected pending commit", "Divergent exchange history", "SECURITY: Repository not private", "Incomplete response", "Mission changed after processing", "Report already exists"}:
+                    error += ": " + str(exc)
                 if error != last_error:
                     logging.warning("Retry: %s", error)
                 last_error = error
