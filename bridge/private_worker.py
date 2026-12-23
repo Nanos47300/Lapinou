@@ -5,6 +5,36 @@ from pathlib import Path
 import exchange
 from ollama_probe import request, MODEL
 
+def activity(mission_id, phase, mission_type):
+    import os
+    import time
+    import tempfile
+    root = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "bridge-test"
+    root.mkdir(parents=True, exist_ok=True)
+    data = {"mission_id": mission_id, "phase": phase,
+            "mission_type": mission_type, "updated_at": time.time(),
+            "pid": os.getpid()}
+    fd, name = tempfile.mkstemp(dir=root, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(name, root / "activity.json")
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+def tracked_execute(engine, mission):
+    mission_id = mission["id"]
+    mission_type = mission["type"]
+    activity(mission_id, "executing", mission_type)
+    try:
+        engine.execute(mission)
+    except Exception:
+        activity(mission_id, "technical_failure", mission_type)
+        raise
+    else:
+        activity(mission_id, "execution_returned", mission_type)
+
 def run():
     for path in exchange.receive():
         mission_id = path.stem
@@ -43,14 +73,14 @@ def run():
 
         if mission_type == "cmr47_inventory_v1":
             import project_inventory
-            project_inventory.execute(mission)
+            tracked_execute(project_inventory, mission)
             continue
 
         if mission_type == "programming_test_v2":
 
             import mission_engine_v2
 
-            mission_engine_v2.execute(mission)
+            tracked_execute(mission_engine_v2, mission)
             continue
 
         if mission_type == "repair_test":
