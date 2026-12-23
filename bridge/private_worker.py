@@ -28,7 +28,10 @@ def tracked_execute(engine, mission):
     mission_type = mission["type"]
     activity(mission_id, "executing", mission_type)
     try:
-        engine.execute(mission)
+        if mission_type == "programming_test_v2":
+            engine.execute(mission, progress=lambda phase: activity(mission_id, phase, mission_type))
+        else:
+            engine.execute(mission)
     except Exception:
         activity(mission_id, "technical_failure", mission_type)
         raise
