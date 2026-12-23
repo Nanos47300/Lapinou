@@ -14,7 +14,7 @@ import private_worker
 import delivery
 
 ROOT = Path(__file__).resolve().parents[1]
-BRANCH = "passerelle-ollama-v1"
+BRANCH = "developpement-autonome-v4.12"
 REF = "refs/remotes/origin/" + BRANCH
 STATE = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "bridge-test"
 STATE.mkdir(parents=True, exist_ok=True)
