@@ -10,7 +10,7 @@ import repair_engine_v2
 import spool
 
 
-def execute(mission):
+def execute(mission, progress=None):
 
     mission_id = mission.get("id")
 
@@ -80,13 +80,15 @@ def execute(mission):
 
     try:
 
+        if progress is not None:
+            progress("generating")
         programmer.generate(
             mission_id,
             instruction + "\nSpecification:\n" +
             json.dumps(spec, ensure_ascii=True)
         )
 
-        result = repair_engine_v2.execute(mission_id)
+        result = repair_engine_v2.execute(mission_id, progress=progress)
 
         report["status"] = result["status"]
         report["attempt_count"] = len(result["attempts"])
