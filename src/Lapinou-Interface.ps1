@@ -129,6 +129,10 @@ function Get-LapinouBridgeSummary {
                 if($a.pid -eq $s.pid -and $a.updated_at -ge $s.updated_at -and $a.mission_id -match '^TEST-[0-9]+$'){
                     $detail=switch([string]$a.phase){
                         'executing' {'Execution'}
+                        'generating' {'Generation du code'}
+                        'louis_audit' {'Louis : audit'}
+                        'benoit_correction' {'Benoit : correction'}
+                        'counter_audit' {'Contre-audit : verification'}
                         'technical_failure' {'Erreur technique'}
                         'execution_returned' {'Execution rendue'}
                         default {'Etat non reconnu'}
