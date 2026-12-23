@@ -15,7 +15,12 @@ REPAIRABLE = {
 }
 
 
-def execute(mission_id):
+def execute(mission_id, progress=None):
+
+    def emit(phase):
+        if progress is not None:
+            progress(phase)
+
 
     report = {
         "engine": "Lapinou",
@@ -32,6 +37,7 @@ def execute(mission_id):
 
         report["specification_sha256"] = digest
 
+        emit("louis_audit")
         diagnostic = louis_v2.diagnose(mission_id)
         report["diagnostic"] = diagnostic
 
@@ -68,6 +74,7 @@ def execute(mission_id):
                 )
             }
 
+            emit("counter_audit")
             verification = counter_audit_v2.verify(correction)
             report["counter_audit"] = verification
 
@@ -99,6 +106,7 @@ def execute(mission_id):
             ) != digest:
                 raise RuntimeError("Specification changed")
 
+            emit("benoit_correction")
             correction = benoit_v2.correct(diagnostic)
             attempt["correction"] = correction
 
@@ -110,6 +118,7 @@ def execute(mission_id):
                 attempt["status"] = "correction_failed"
                 continue
 
+            emit("counter_audit")
             verification = counter_audit_v2.verify(correction)
             attempt["counter_audit"] = verification
 
