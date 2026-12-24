@@ -9,7 +9,7 @@ def generate(prompt):
     if len(prompt) > 100000:
         raise ValueError("Model context exceeds configured limit")
     result = request("/api/generate", {
-        "model": MODEL, "prompt": prompt, "stream": False, "format": "json",
+        "model": MODEL, "prompt": prompt, "stream": True, "format": "json",
         "options": {"num_ctx": 32768, "num_predict": 4096, "temperature": 0.1}
     })
     if not result.get("done") or result.get("done_reason") == "length":
