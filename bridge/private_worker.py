@@ -104,6 +104,16 @@ def run():
                 )
             except Exception as exc:
                 report = {"status": "blocked", "error_type": type(exc).__name__}
+                import subprocess
+                import traceback
+                if isinstance(exc, subprocess.CalledProcessError):
+                    report["returncode"] = exc.returncode
+                # Record code locations only: never export command arguments or secrets.
+                report["failure_frames"] = [
+                    {"file": Path(frame.filename).name, "line": frame.lineno,
+                     "function": frame.name}
+                    for frame in traceback.extract_tb(exc.__traceback__)[-8:]
+                ]
                 activity(mission_id, "project_blocked", mission_type)
             report["mission_id"] = mission_id
             spool.enqueue(mission_id, report)
