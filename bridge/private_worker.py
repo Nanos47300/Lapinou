@@ -1,4 +1,4 @@
-"""Private exchange pilot: proposal only."""
+"""Private exchange worker with gated project mission routing."""
 import json
 import re
 from pathlib import Path
@@ -73,6 +73,41 @@ def run():
             continue
 
         mission_type = mission.get("type", "proposal")
+
+        if mission_type == "project_development_v1":
+            import os
+            import sys
+            import spool
+
+            pending = spool.ROOT / (mission_id + ".json")
+            if pending.exists():
+                continue
+            activity(mission_id, "project_preflight", mission_type)
+            try:
+                # The worker is launched as a script; package imports need its parent.
+                parent = str(Path(__file__).resolve().parent.parent)
+                if parent not in sys.path:
+                    sys.path.insert(0, parent)
+                from bridge.project_registry import get
+                get(mission.get("project"))
+                if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
+                    raise PermissionError("Project execution not locally enabled")
+                # Fail closed until the real agent adapters and execution isolation
+                # have been installed and validated.
+                from bridge.project_adapters import build_adapters
+                from bridge.project_engine import execute
+                adapters = build_adapters()
+                report = execute(
+                    mission, **adapters,
+                    progress=lambda event: activity(
+                        mission_id, event["stage"], mission_type)
+                )
+            except Exception as exc:
+                report = {"status": "blocked", "error_type": type(exc).__name__}
+                activity(mission_id, "project_blocked", mission_type)
+            report["mission_id"] = mission_id
+            spool.enqueue(mission_id, report)
+            continue
 
         if mission_type == "cmr47_inventory_v1":
             import project_inventory
