@@ -1,5 +1,7 @@
 """Bounded source editing adapter; model output is data, never shell commands."""
 import json
+import os
+import tempfile
 import re
 from .project_workspace import source_path, git
 
@@ -68,6 +70,18 @@ def make_programmer(generate):
             pending[path] = content
         for path, content in pending.items():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            fd, temporary = tempfile.mkstemp(
+                prefix=".lapinou-", suffix=".tmp",
+                dir=path.parent
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(content)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+
+                os.replace(temporary, path)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
         return {"edited": len(pending)}
     return program

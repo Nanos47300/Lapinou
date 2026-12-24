@@ -15,6 +15,25 @@ def activity(mission_id, phase, mission_type):
     data = {"mission_id": mission_id, "phase": phase,
             "mission_type": mission_type, "updated_at": time.time(),
             "pid": os.getpid()}
+    agents = {
+        "project_preflight": "Lapinou",
+        "workspace": "Lapinou",
+        "programming": "Qwen",
+        "audit": "Louis",
+        "testing": "Bubblewrap",
+        "repair": "Benoit",
+        "delivery": "Lapinou",
+        "retry_wait": "Lapinou",
+        "recovery_required": "Lapinou",
+        "completed": "Lapinou"
+    }
+
+    data["agent"] = agents.get(phase, "Lapinou")
+    data["active"] = phase in {
+        "project_preflight", "workspace", "programming",
+        "audit", "testing", "repair", "delivery"
+    }
+
     fd, name = tempfile.mkstemp(dir=root, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
