@@ -1,11 +1,12 @@
 """Bounded source editing adapter; model output is data, never shell commands."""
 import json
+import re
 from .project_workspace import source_path, git
 
 EXTENSIONS = {".py", ".js", ".ts", ".tsx", ".jsx", ".dart", ".html", ".css", ".md", ".ps1", ".kt", ".java"}
 BLOCKED = {".github", ".git", "secrets", "credentials", "node_modules", "vendor"}
 MAX_FILE = 48000
-MAX_CONTEXT = 80000
+MAX_CONTEXT = 12000
 
 def allowed(root, name):
     if not isinstance(name, str) or ":" in name or "\\" in name:
@@ -25,7 +26,11 @@ def make_programmer(generate):
     def program(root, instruction):
         sources = {}
         budget = MAX_CONTEXT
-        for name in sorted(set(git(root, "ls-files", "-z").split("\x00") + git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\x00"))):
+        names = set(git(root, "ls-files", "-z").split("\x00") + git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\x00"))
+        requested = set(re.findall(r"[A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|dart|html|css|md|ps1|kt|java)\b", instruction))
+        if requested:
+            names = {name for name in names if name in requested or name.rsplit("/", 1)[-1] in requested}
+        for name in sorted(names):
             if not name:
                 continue
             try:
