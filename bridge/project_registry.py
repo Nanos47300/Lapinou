@@ -37,7 +37,7 @@ def load(path=None):
         branch = entry["branch"]
         if not isinstance(remote, str) or not re.fullmatch(r"https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[.]git", remote):
             raise ValueError("Invalid project remote")
-        if not isinstance(branch, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/_-]{0,127}", branch) or branch.lower() in {"main", "master", "production", "release"}:
+        if not isinstance(branch, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/_.-]{0,127}", branch) or ".." in branch or branch.endswith(".") or any(p.startswith(".") or p.endswith(".lock") or not p for p in branch.split("/")) or branch.lower() in {"main", "master", "production", "release"}:
             raise ValueError("Invalid development branch")
         projects[key] = Project(key, root, remote, branch)
     return projects
