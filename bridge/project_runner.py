@@ -34,9 +34,9 @@ def run(root, project, config_path=None):
     if not linux_root.startswith("/mnt/") or "\n" in linux_root:
         raise ValueError("Unexpected WSL workspace path")
     # Hide Git metadata; bind source read-only so tests cannot change delivered code.
+    hide_git = ["--tmpfs", "/work/.git"] if (Path(root) / ".git").is_dir() else ["--ro-bind", "/dev/null", "/work/.git"]
     sandbox = base + ["/usr/bin/timeout", "--kill-after=5s", "300s"] + PREFIX + [
-        "--ro-bind", linux_root, "/work", "--ro-bind", "/dev/null", "/work/.git",
-        "--chdir", "/work"]
+        "--ro-bind", linux_root, "/work"] + hide_git + ["--chdir", "/work"]
     results = []
     for index, command in enumerate(commands):
         with tempfile.TemporaryFile() as output:
@@ -48,7 +48,7 @@ def run(root, project, config_path=None):
                 results.append({"step": index + 1, "exit_code": result.returncode,
                                 "output": output.read(16000).decode("utf-8", errors="replace")})
                 if result.returncode != 0:
-                    return {"passed": False, "steps": results}
+                    return {"passed": False, "steps": results, "infrastructure_error": result.returncode in (124, 125, 126, 127, 137) or results[-1]["output"].startswith("bwrap:")}
             except (subprocess.TimeoutExpired, OSError) as exc:
                 return {"passed": False, "steps": results, "reason": type(exc).__name__}
     return {"passed": True, "steps": results}
