@@ -1,5 +1,6 @@
 """Lapinou private exchange transport."""
 import os
+from mission_protocol import valid_id, valid_filename
 import subprocess
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def check():
             import re
 
             if not files or any(
-                not re.fullmatch(r"outbox/TEST-[0-9]+[.]json", f)
+                not (f.startswith("outbox/") and valid_filename(f[7:]))
                 for f in files
             ):
                 raise RuntimeError("Unexpected pending commit")
@@ -101,14 +102,14 @@ def receive():
     if not inbox.exists():
         return []
 
-    return sorted(inbox.glob("TEST-*.json"))
+    return sorted(p for p in inbox.glob("*.json") if valid_filename(p.name))
 
 
 def send_report(mission_id, report):
     import json
     import re
 
-    if not re.fullmatch(r"TEST-[0-9]+", mission_id):
+    if not valid_id(mission_id):
         raise ValueError("Invalid mission ID")
 
     check_private()

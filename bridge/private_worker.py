@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 import exchange
+from mission_protocol import valid_id, authorized
 from ollama_probe import request, MODEL
 
 def activity(mission_id, phase, mission_type):
@@ -42,7 +43,7 @@ def run():
     for path in exchange.receive():
         mission_id = path.stem
 
-        if not re.fullmatch(r"TEST-[0-9]+", mission_id):
+        if not valid_id(mission_id):
             continue
 
         target = exchange.ROOT / "outbox" / path.name
@@ -63,7 +64,7 @@ def run():
         if mission.get("id") != mission_id:
             continue
 
-        if mission.get("public_test") is not True:
+        if not authorized(mission, mission_id):
             continue
 
         if not isinstance(instruction, str):

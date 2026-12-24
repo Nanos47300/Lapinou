@@ -1,5 +1,6 @@
-﻿"""Lapinou persistent report spool V1."""
+"""Lapinou persistent report spool V1."""
 import json
+from mission_protocol import valid_id, valid_filename
 import re
 import os
 import tempfile
@@ -9,7 +10,7 @@ ROOT = Path.home() / "Lapinou-Workspace" / "pending_reports"
 
 def enqueue(mission_id, report):
 
-    if not re.fullmatch(r"TEST-[0-9]+", mission_id):
+    if not valid_id(mission_id):
         raise ValueError("Invalid mission ID")
 
     if report.get("mission_id") != mission_id:
@@ -49,13 +50,13 @@ def enqueue(mission_id, report):
 def pending():
     if not ROOT.exists():
         return []
-    return sorted(ROOT.glob("TEST-*.json"))
+    return sorted(p for p in ROOT.glob("*.json") if valid_filename(p.name))
 
 def load(path):
     if path.parent != ROOT or path.is_symlink():
         raise ValueError("Invalid report path")
 
-    if not re.fullmatch(r"TEST-[0-9]+[.]json", path.name):
+    if not valid_filename(path.name):
         raise ValueError("Invalid report name")
 
     report = json.loads(path.read_text(encoding="utf-8"))
