@@ -35,6 +35,10 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
                 tests = runner(root, project)
                 if not isinstance(tests, dict):
                     raise RuntimeError("Invalid test result")
+            if tests.get("infrastructure_error") is True:
+                report("project_blocked", reason="Test infrastructure failure")
+                return {"status": "blocked", "id": mission_id,
+                        "reason": "Test infrastructure failure", "tests": tests}
             if audit.get("passed") is True and tests.get("passed") is True:
                 if git(root, "rev-parse", "HEAD") != base:
                     raise RuntimeError("Unexpected change to workspace HEAD")
