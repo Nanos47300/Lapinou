@@ -117,6 +117,7 @@ def run():
                     sys.path.insert(0, parent)
                 from bridge import project_recovery
                 if not project_recovery.ready(mission):
+                    activity(mission_id, "retry_wait", mission_type)
                     continue
 
                 from bridge.project_registry import get
