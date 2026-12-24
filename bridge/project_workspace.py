@@ -12,24 +12,67 @@ def git(root, *args):
     )
     return result.stdout.strip()
 
+WORKSPACE_ROOT = Path.home() / "Lapinou-Workspace" / "projects"
+
+
 @contextmanager
 def workspace(project, mission_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", mission_id):
         raise ValueError("Invalid mission identifier")
+
     root = project.root.resolve(strict=True)
+
     if git(root, "remote", "get-url", "origin") != project.remote:
         raise PermissionError("Unexpected Git remote")
-    if git(root, "status", "--porcelain"):
-        raise RuntimeError("Project checkout is not clean")
+
+    if not re.fullmatch(r"[a-z0-9_-]{1,64}", project.id):
+        raise ValueError("Invalid project identifier")
+
+    directory = WORKSPACE_ROOT / project.id / mission_id
+    directory.mkdir(parents=True, exist_ok=True)
+
+    target = directory / "checkout"
+    base_file = directory / "base.txt"
+
+    if directory.resolve() != directory.absolute():
+        raise PermissionError("Unexpected workspace redirection")
+
+    if target.exists():
+        if target.is_symlink() or not base_file.is_file():
+            raise RuntimeError("Incomplete workspace metadata")
+
+        if Path(git(target, "rev-parse", "--show-toplevel")).resolve() != target.resolve():
+            raise RuntimeError("Unexpected workspace root")
+
+        if git(target, "remote", "get-url", "origin") != project.remote:
+            raise PermissionError("Unexpected workspace remote")
+
+        base = base_file.read_text(encoding="utf-8").strip()
+
+        if not re.fullmatch(r"[a-f0-9]{40,64}", base):
+            raise RuntimeError("Invalid saved base")
+
+        if git(target, "rev-parse", "HEAD") != base:
+            raise RuntimeError("Workspace requires delivery recovery")
+
+        yield target
+        return
+
+    if base_file.exists():
+        raise RuntimeError("Incomplete workspace requires recovery")
+
+    if git(root, "status", "--porcelain", "--untracked-files=no"):
+        raise RuntimeError("Tracked project files are modified")
+
     git(root, "fetch", "origin", project.branch)
     base = git(root, "rev-parse", "--verify", "FETCH_HEAD")
-    with tempfile.TemporaryDirectory(prefix="lapinou-") as temp:
-        target = Path(temp) / "checkout"
-        git(root, "worktree", "add", "--detach", str(target), base)
-        try:
-            yield target
-        finally:
-            git(root, "worktree", "remove", "--force", str(target))
+
+    base_file.write_text(base, encoding="utf-8")
+
+    git(root, "worktree", "add", "--detach", str(target), base)
+
+    yield target
+
 
 def source_path(root, relative):
     root = Path(root).resolve(strict=True)

@@ -1,5 +1,6 @@
 """Orchestrate authorized project missions with injected agent adapters."""
 import re
+from .project_checkpoint import Checkpoint
 from .project_registry import get
 from .project_workspace import workspace, git
 
@@ -16,15 +17,38 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
     if type(max_repairs) is not int or not 0 <= max_repairs <= 5:
         raise ValueError("Invalid repair budget")
     project = get(mission.get("project"), registry_path)
+    checkpoint = Checkpoint(mission)
+
+    if "final_report" in checkpoint.data:
+        return checkpoint.data["final_report"]
+
+    def finish(result):
+        checkpoint.data["final_report"] = result
+        checkpoint.save()
+        return result
+
     def report(stage, **details):
+        checkpoint.update(stage, **details)
         if progress is not None:
             progress({"mission_id": mission_id, "stage": stage, **details})
     report("workspace")
     with workspace(project, mission_id) as root:
         base = git(root, "rev-parse", "HEAD")
-        report("programming")
-        programmer(root, instruction)
-        for attempt in range(max_repairs + 1):
+        if checkpoint.data.get("base", base) != base:
+            raise RuntimeError("Mission base changed")
+
+        checkpoint.data["base"] = base
+        checkpoint.save()
+
+        if not checkpoint.data.get("programming_completed"):
+            report("programming")
+            programmer(root, instruction)
+            checkpoint.data["programming_completed"] = True
+            checkpoint.complete_step("programming")
+
+        start_attempt = checkpoint.data.get("repair_attempt", 0)
+
+        for attempt in range(start_attempt, max_repairs + 1):
             report("audit", attempt=attempt)
             audit = auditor(root, instruction)
             if not isinstance(audit, dict):
@@ -44,15 +68,17 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
                     raise RuntimeError("Unexpected change to workspace HEAD")
                 if not git(root, "status", "--porcelain"):
                     report("no_changes")
-                    return {"status": "no_changes", "id": mission_id}
+                    return finish({"status": "no_changes", "id": mission_id})
                 report("delivery")
                 result = delivery(root, project, mission_id, base)
                 report("completed")
-                return {"status": "delivered_for_review", "id": mission_id,
-                        "delivery": result, "attempt": attempt}
+                return finish({"status": "delivered_for_review", "id": mission_id,
+                        "delivery": result, "attempt": attempt})
             if attempt < max_repairs:
                 report("repair", attempt=attempt + 1)
                 repairer(root, instruction, audit, tests)
+                checkpoint.data["repair_attempt"] = attempt + 1
+                checkpoint.complete_step("repair")
         report("rejected")
-        return {"status": "rejected", "id": mission_id,
-                "audit": audit, "tests": tests}
+        return finish({"status": "rejected", "id": mission_id,
+                "audit": audit, "tests": tests})
