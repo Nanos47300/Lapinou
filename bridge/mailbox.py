@@ -99,8 +99,11 @@ def main():
         while True:
             try:
                 write_status("polling")
-                poll()
-                write_status("private_exchange")
+                try:
+                    poll()
+                except Exception as exc:
+                    # Public test failures must not prevent private mission processing.
+                    logging.warning("Public mailbox failed: %s", type(exc).__name__)
                 write_status("report_delivery")
                 delivery.deliver_pending()
 
