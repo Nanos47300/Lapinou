@@ -10,6 +10,18 @@ def request(path, payload=None):
     req = urllib.request.Request(BASE + path, data=data,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=300) as response:
+        if payload is not None and payload.get("stream") is True:
+            parts = []
+            for line in response:
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                if event.get("error"):
+                    raise RuntimeError("Ollama stream error")
+                parts.append(event.get("response", ""))
+                if event.get("done"):
+                    return {**event, "response": "".join(parts)}
+            raise RuntimeError("Incomplete Ollama stream")
         return json.load(response)
 
 def main():
