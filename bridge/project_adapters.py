@@ -48,6 +48,6 @@ def repair(root, instruction, audit_result, tests):
                               + json.dumps({"audit": audit_result, "tests": tests})[:12000])
 
 def build_adapters():
-    # Deliberately fail closed: running generated code on the host is unsafe.
-    # A separately validated OS-isolated runner must replace this gate.
-    raise PermissionError("Project execution requires validated OS isolation")
+    from .project_runner import run
+    return {"programmer": make_programmer(generate), "auditor": audit,
+            "repairer": repair, "runner": run, "delivery": deliver}
