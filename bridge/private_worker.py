@@ -55,9 +55,16 @@ def run():
         if path.is_symlink() or path.stat().st_size > 4000:
             continue
 
-        mission = json.loads(
-            path.read_text(encoding="utf-8-sig")
-        )
+        try:
+            mission = json.loads(
+                path.read_text(encoding="utf-8-sig")
+            )
+        except (ValueError, OSError):
+            print("INVALID MISSION FILE:", mission_id)
+            continue
+
+        if not isinstance(mission, dict):
+            continue
 
         instruction = mission.get("instruction")
 
@@ -89,6 +96,10 @@ def run():
                 parent = str(Path(__file__).resolve().parent.parent)
                 if parent not in sys.path:
                     sys.path.insert(0, parent)
+                from bridge import project_recovery
+                if not project_recovery.ready(mission):
+                    continue
+
                 from bridge.project_registry import get
                 get(mission.get("project"))
                 if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
@@ -116,8 +127,26 @@ def run():
                     for frame in traceback.extract_tb(exc.__traceback__)[-8:]
                 ]
                 activity(mission_id, "project_blocked", mission_type)
+            if report.get("status") == "blocked":
+                try:
+                    recovery = project_recovery.failure(
+                        mission,
+                        report.get("error_type", "InfrastructureError")
+                    )
+                    activity(
+                        mission_id,
+                        "recovery_required" if recovery["exhausted"]
+                        else "retry_wait",
+                        mission_type
+                    )
+                except Exception as recovery_error:
+                    print("RECOVERY ERROR:", type(recovery_error).__name__)
+
+                continue
+
             report["mission_id"] = mission_id
             spool.enqueue(mission_id, report)
+            project_recovery.recovered(mission)
             continue
 
         if mission_type == "cmr47_inventory_v1":
