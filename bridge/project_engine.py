@@ -1,6 +1,8 @@
 """Orchestrate authorized project missions with injected agent adapters."""
 import re
+from pathlib import Path
 from .project_checkpoint import Checkpoint
+from .project_delivery_recovery import recover_delivery
 from .project_registry import get
 from .project_workspace import workspace, git
 
@@ -33,7 +35,33 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
             progress({"mission_id": mission_id, "stage": stage, **details})
     report("workspace")
     with workspace(project, mission_id) as root:
-        base = git(root, "rev-parse", "HEAD")
+        head = git(root, "rev-parse", "HEAD")
+        base = checkpoint.data.get("base", head)
+
+        if head != base:
+            proof = checkpoint.data.get("delivery_proof", {})
+
+            if (
+                proof.get("base") != base
+                or proof.get("audit_passed") is not True
+                or proof.get("tests_passed") is not True
+                or proof.get("tree") != git(root, "rev-parse", "HEAD^{tree}")
+            ):
+                raise RuntimeError("Missing or invalid delivery proof")
+
+            report("delivery")
+            result = recover_delivery(root, project, mission_id, base)
+
+            if result is None:
+                raise RuntimeError("Missing recovery commit")
+
+            report("completed")
+            return finish({
+                "status": "delivered_for_review",
+                "id": mission_id,
+                "delivery": result,
+                "recovered": True
+            })
         if checkpoint.data.get("base", base) != base:
             raise RuntimeError("Mission base changed")
 
@@ -69,6 +97,52 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
                 if not git(root, "status", "--porcelain"):
                     report("no_changes")
                     return finish({"status": "no_changes", "id": mission_id})
+                import os
+                import tempfile
+                import subprocess
+                from .project_programmer import allowed
+
+                changed = git(root, "diff", "--name-only",
+                              "--no-renames", "-z", "HEAD").split("\\x00")
+                added = git(root, "ls-files", "--others",
+                            "--exclude-standard", "-z").split("\\x00")
+                names = sorted(set(filter(None, changed + added)))
+
+                if not 1 <= len(names) <= 12:
+                    raise RuntimeError("Invalid delivery scope")
+
+                for name in names:
+                    path = allowed(root, name)
+                    if not path.is_file() or path.is_symlink():
+                        raise PermissionError("Invalid delivery source")
+
+                with tempfile.TemporaryDirectory() as temp:
+                    env = dict(os.environ)
+                    env["GIT_INDEX_FILE"] = str(
+                        Path(temp) / "index"
+                    )
+
+                    def index_git(*args):
+                        return subprocess.check_output(
+                            ["git", "-C", str(root), *args],
+                            env=env, text=True, timeout=120,
+                            creationflags=getattr(
+                                subprocess, "CREATE_NO_WINDOW", 0
+                            )
+                        ).strip()
+
+                    index_git("read-tree", base)
+                    index_git("add", "--", *names)
+                    tree = index_git("write-tree")
+
+                checkpoint.data["delivery_proof"] = {
+                    "base": base,
+                    "tree": tree,
+                    "audit_passed": True,
+                    "tests_passed": True
+                }
+                checkpoint.save()
+
                 report("delivery")
                 result = delivery(root, project, mission_id, base)
                 report("completed")

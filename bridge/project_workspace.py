@@ -53,7 +53,8 @@ def workspace(project, mission_id):
             raise RuntimeError("Invalid saved base")
 
         if git(target, "rev-parse", "HEAD") != base:
-            raise RuntimeError("Workspace requires delivery recovery")
+            if git(target, "rev-parse", "HEAD^") != base:
+                raise RuntimeError("Unexpected workspace ancestry")
 
         yield target
         return
