@@ -135,9 +135,22 @@ function Get-LapinouBridgeSummary {
                         'counter_audit' {'Contre-audit : verification'}
                         'technical_failure' {'Erreur technique'}
                         'execution_returned' {'Execution rendue'}
+                        'project_preflight' {'Lapinou : verification du projet'}
+                        'workspace' {'Lapinou : preparation des sources Git'}
+                        'programming' {'Qwen : programmation du projet'}
+                        'audit' {'Louis : audit du code'}
+                        'testing' {'Moteur : tests et compilation'}
+                        'repair' {'Benoit : correction'}
+                        'delivery' {'GitHub : livraison pour validation'}
+                        'completed' {'Mission livree pour validation'}
+                        'no_changes' {'Mission terminee sans modification'}
+                        'rejected' {'Mission refusee apres controles'}
+                        'project_blocked' {'Mission bloquee : configuration ou securite'}
                         default {'Etat non reconnu'}
                     }
                     $label+=' | '+$a.mission_id+' : '+$detail
+                    $stageAge=[Math]::Max(0,[Math]::Floor(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-[double]$a.updated_at))
+                    $label+=' | Dernier changement : '+$stageAge+' s'
                 }
             } catch {}
         }
