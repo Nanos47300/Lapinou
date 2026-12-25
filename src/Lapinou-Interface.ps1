@@ -1,4 +1,4 @@
-param([string]$ReadyEvent,[switch]$Smoke,[switch]$Background)
+﻿param([string]$ReadyEvent,[switch]$Smoke,[switch]$Background)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\Lapinou-Processus.ps1"
 if($env:LAPINOU_TEST_ID -and $env:LOCALAPPDATA -notlike "*$env:LAPINOU_TEST_ID*"){throw "Profil de test invalide."}
@@ -126,7 +126,7 @@ function Get-LapinouBridgeSummary {
             $activityFile=Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test\activity.json'
             try {
                 $a=Get-Content -LiteralPath $activityFile -Raw -ErrorAction Stop | ConvertFrom-Json
-                if($a.pid -eq $s.pid -and $a.updated_at -ge $s.updated_at -and $a.mission_id -match '^TEST-[0-9]+$'){
+                if($a.pid -eq $s.pid -and $a.updated_at -ge $s.updated_at -and $a.mission_id -match '^(TEST|MISSION)-[0-9]+$'){
                     $detail=switch([string]$a.phase){
                         'executing' {'Execution'}
                         'generating' {'Generation du code'}
@@ -146,6 +146,9 @@ function Get-LapinouBridgeSummary {
                         'no_changes' {'Mission terminee sans modification'}
                         'rejected' {'Mission refusee apres controles'}
                         'project_blocked' {'Mission bloquee : configuration ou securite'}
+                        'retry_wait' {'Lapinou : attente avant reprise'}
+                        'recovery_required' {'Lapinou : recuperation necessaire'}
+                        'retrying' {'Lapinou : nouvelle tentative'}
                         default {'Etat non reconnu'}
                     }
                     $label+=' | '+$a.mission_id+' : '+$detail
