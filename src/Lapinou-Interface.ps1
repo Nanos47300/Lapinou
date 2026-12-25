@@ -154,6 +154,41 @@ function Get-LapinouBridgeSummary {
                     $label+=' | '+$a.mission_id+' : '+$detail
                     $stageAge=[Math]::Max(0,[Math]::Floor(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-[double]$a.updated_at))
                     $label+=' | Dernier changement : '+$stageAge+' s'
+
+                    if ($a.phase -in @('programming','audit','repair')) {
+                        try {
+                            $progressFile = Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test\ollama-progress.json'
+
+                            $p = Get-Content -LiteralPath $progressFile -Raw -ErrorAction Stop |
+                                ConvertFrom-Json
+
+                            if ($p.pid -eq $a.pid -and
+                                $p.started_at -ge $a.updated_at) {
+
+                                $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                                $elapsed = [Math]::Max(0,[Math]::Floor($now-[double]$p.started_at))
+                                $silence = [Math]::Max(0,[Math]::Floor($now-[double]$p.updated_at))
+
+                                $label += ' | Qwen : '+$p.fragments+' fragments'
+                                $label += ' / '+$p.characters+' caracteres'
+                                $label += ' | Duree : '+$elapsed+' s'
+
+                                if ($p.phase -eq 'stream_finished') {
+                                    $label += ' | Reponse recue'
+                                } elseif ($silence -le 15 -and $p.fragments -gt 0) {
+                                    $label += ' | Generation active'
+                                } elseif ($p.fragments -eq 0) {
+                                    $label += ' | Attente du premier fragment'
+                                } else {
+                                    $label += ' | Dernier fragment : '+$silence+' s'
+                                }
+                            } else {
+                                $label += ' | Progression non disponible'
+                            }
+                        } catch {
+                            $label += ' | Progression non disponible'
+                        }
+                    }
                 }
             } catch {}
         }
