@@ -7,6 +7,15 @@ from mission_protocol import valid_id, authorized
 from ollama_probe import request, MODEL
 
 def activity(mission_id, phase, mission_type):
+    # Telemetry must never interrupt a project mission.
+    try:
+        _write_activity(mission_id, phase, mission_type)
+    except OSError:
+        return False
+    return True
+
+
+def _write_activity(mission_id, phase, mission_type):
     import os
     import time
     import tempfile
