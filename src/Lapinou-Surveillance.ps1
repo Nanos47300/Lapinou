@@ -1,4 +1,4 @@
-$script:monitorFile = Join-Path $env:LOCALAPPDATA 'Lapinou\surveillance-projets.json'
+﻿$script:monitorFile = Join-Path $env:LOCALAPPDATA 'Lapinou\surveillance-projets.json'
 $script:monitorLog = Join-Path $env:LOCALAPPDATA 'Lapinou\surveillance-projets.log'
 $script:monitored = @()
 $script:monitorStates = @{}
@@ -95,11 +95,116 @@ function Monitor-Button([string]$text,[int]$x,[int]$w){
     $script:dashboard.Controls.Add($b);return $b
 }
 function Show-MonitorError($err){[void][Windows.Forms.MessageBox]::Show([string]$err,'Lapinou')}
+function Refresh-AgentDashboard {
+    if (!$script:agentList -or $script:agentList.IsDisposed) {
+        return
+    }
+
+    $root = Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test'
+    $a = $null
+    $b = $null
+    $p = $null
+
+    try {
+        $a = Get-Content "$root\activity.json" -Raw -ErrorAction Stop |
+            ConvertFrom-Json
+        $b = Get-Content "$root\status.json" -Raw -ErrorAction Stop |
+            ConvertFrom-Json
+    } catch {}
+
+    try {
+        $p = Get-Content "$root\ollama-progress.json" -Raw -ErrorAction Stop |
+            ConvertFrom-Json
+    } catch {}
+
+    $alive = $false
+
+    if ($b) {
+        $process = Get-Process -Id ([int]$b.pid) -ErrorAction SilentlyContinue
+        $alive = ($process -and $process.ProcessName -eq 'pythonw')
+    }
+
+    $agents = @(
+        @('Lapinou','Coordination'),
+        @('Qwen','Programmation'),
+        @('Louis','Audit'),
+        @('Benoit','Correction'),
+        @('Bubblewrap','Tests isoles')
+    )
+
+    $script:agentList.BeginUpdate()
+
+    try {
+        $script:agentList.Items.Clear()
+
+        foreach ($agent in $agents) {
+            $name = $agent[0]
+            $state = 'En attente'
+            $detail = '-'
+            $duration = '-'
+            $mission = '-'
+
+            if (!$alive) {
+                $state = 'Non confirme'
+            } elseif ($a -and
+                      $b.phase -eq 'private_exchange' -and
+                      $a.pid -eq $b.pid -and
+                      $a.updated_at -ge $b.updated_at -and
+                      $a.agent -eq $name) {
+
+                $mission = [string]$a.mission_id
+                $detail = [string]$a.phase
+
+                $duration = [string][Math]::Max(
+                    0,
+                    [Math]::Floor(
+                        [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -
+                        [double]$a.updated_at
+                    )
+                ) + ' s'
+
+                if ($a.active) {
+                    $state = 'Phase en cours'
+                } else {
+                    $state = 'Inactif'
+                }
+
+                if ($a.phase -eq 'retry_wait') {
+                    $state = 'Reprise programmee'
+                }
+
+                if ($a.phase -eq 'recovery_required') {
+                    $state = 'Recuperation requise'
+                }
+
+                if ($p -and
+                    $p.pid -eq $a.pid -and
+                    $p.started_at -ge $a.updated_at -and
+                    $a.phase -in @('programming','audit','repair')) {
+
+                    $detail += ' | ' + $p.fragments + ' fragments'
+                }
+            }
+
+            $item = [Windows.Forms.ListViewItem]::new($name)
+            $null = $item.SubItems.Add($agent[1])
+            $null = $item.SubItems.Add($state)
+            $null = $item.SubItems.Add($mission)
+            $null = $item.SubItems.Add($detail)
+            $null = $item.SubItems.Add($duration)
+
+            $null = $script:agentList.Items.Add($item)
+        }
+    } finally {
+        $script:agentList.EndUpdate()
+    }
+}
+
 function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.10 - Surveillance multiprojet';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,460)
+    $script:dashboard.Text='Lapinou V4.12 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
@@ -134,8 +239,35 @@ function Open-LapinouDashboard {
     $remove.Add_Click({try{$p=Get-SelectedMonitor;if([Windows.Forms.MessageBox]::Show(('Retirer '+$p.Name+' de la surveillance ? Aucun fichier ne sera supprime.'),'Lapinou','YesNo','Question') -eq 'Yes'){$script:monitored=@($script:monitored|Where-Object {$_.Path -ne $p.Path});$script:monitorStates.Remove($p.Path);Save-MonitorProjects;Refresh-MonitorProjects}}catch{Show-MonitorError $_.Exception.Message}})
     $log.Add_Click({try{if(!(Test-Path -LiteralPath $script:monitorLog)){Write-MonitorLog 'Journal initialise.'};Start-Process notepad.exe -ArgumentList ('"'+$script:monitorLog+'"')}catch{Show-MonitorError $_.Exception.Message}})
     $reload.Add_Click({try{Refresh-MonitorProjects}catch{Show-MonitorError $_.Exception.Message}})
-    $script:monitorTimer=New-Object Windows.Forms.Timer;$script:monitorTimer.Interval=10000
-    $script:monitorTimer.Add_Tick({try{Refresh-MonitorProjects}catch{Write-MonitorLog $_.Exception.Message}})
+        $agentTitle = New-Object Windows.Forms.Label
+    $agentTitle.SetBounds(18,455,964,30)
+    $agentTitle.Text = 'MENAGERIE - ACTIVITE DES AGENTS'
+    $agentTitle.Font = [Drawing.Font]::new('Segoe UI',14)
+    $script:dashboard.Controls.Add($agentTitle)
+
+    $script:agentList = New-Object Windows.Forms.ListView
+    $script:agentList.SetBounds(18,490,964,190)
+    $script:agentList.View = 'Details'
+    $script:agentList.FullRowSelect = $true
+
+    foreach ($col in @(
+        @('Agent',100),
+        @('Fonction',140),
+        @('Etat',165),
+        @('Mission',190),
+        @('Activite',250),
+        @('Duree',100)
+    )) {
+        $null = $script:agentList.Columns.Add(
+            [string]$col[0],[int]$col[1]
+        )
+    }
+
+    $script:dashboard.Controls.Add($script:agentList)
+    Refresh-AgentDashboard
+
+$script:monitorTimer=New-Object Windows.Forms.Timer;$script:monitorTimer.Interval=10000
+    $script:monitorTimer.Add_Tick({try{Refresh-MonitorProjects;Refresh-AgentDashboard}catch{Write-MonitorLog $_.Exception.Message}})
     $script:dashboard.Add_FormClosed({if($script:monitorTimer){$script:monitorTimer.Stop();$script:monitorTimer.Dispose();$script:monitorTimer=$null};$script:dashboard=$null})
     Refresh-MonitorProjects;$script:monitorTimer.Start();Apply-LapinouWindowTheme $script:dashboard;$script:dashboard.Show($form)
 }
