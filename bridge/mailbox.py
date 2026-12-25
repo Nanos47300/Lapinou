@@ -13,7 +13,7 @@ from ollama_probe import request, MODEL
 import private_worker
 import delivery
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "Messagerie" / "Public"
 BRANCH = "developpement-autonome-v4.12"
 REF = "refs/remotes/origin/" + BRANCH
 STATE = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "bridge-test"
