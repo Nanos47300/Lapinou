@@ -68,8 +68,33 @@ def run():
         target = exchange.ROOT / "outbox" / path.name
 
         if target.exists():
-            print("Already processed:", mission_id)
-            continue
+            checkpoint_path = (
+                Path.home() / "Lapinou-Workspace"
+                / "checkpoints" / (mission_id + ".json")
+            )
+
+            rearmed = False
+
+            if checkpoint_path.is_file():
+                try:
+                    state = json.loads(
+                        checkpoint_path.read_text(encoding="utf-8")
+                    )
+                    previous = json.loads(
+                        target.read_text(encoding="utf-8-sig")
+                    )
+                    rearmed = (
+                        state.get("programming_completed") is True
+                        and "final_report" not in state
+                        and bool(state.get("previous_reports"))
+                        and previous.get("status") == "rejected"
+                    )
+                except (ValueError, OSError):
+                    rearmed = False
+
+            if not rearmed:
+                print("Already processed:", mission_id)
+                continue
 
         if path.is_symlink() or path.stat().st_size > 4000:
             continue

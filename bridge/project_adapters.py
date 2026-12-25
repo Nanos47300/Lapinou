@@ -58,7 +58,91 @@ def audit(root, instruction):
     return {"passed": result.get("passed") is True,
             "reason": str(result.get("reason", ""))[:2000]}
 
+
+def repair_simple_syntax(root, audit_result):
+    import os
+    import tempfile
+
+    diagnostics = audit_result.get("diagnostics", [])
+
+    if len(diagnostics) != 1:
+        return False
+
+    diagnostic = diagnostics[0]
+
+    if diagnostic.get("type") != "SyntaxError":
+        return False
+
+    if diagnostic.get("message") not in {
+        "unmatched '}'", "unmatched ')'", "unmatched ']'"
+    }:
+        return False
+
+    name = diagnostic.get("file")
+    path = allowed(root, name)
+
+    if path.suffix != ".py" or not path.is_file():
+        return False
+
+    if path.is_symlink() or path.stat().st_size > 48000:
+        return False
+
+    original = path.read_bytes()
+    lines = original.splitlines(keepends=True)
+    index = diagnostic.get("line", 0) - 1
+
+    if not 0 <= index < len(lines):
+        return False
+
+    try:
+        compile(original, name, "exec")
+    except SyntaxError as exc:
+        if exc.lineno != index + 1:
+            return False
+        if exc.msg != diagnostic["message"]:
+            return False
+    else:
+        return False
+
+    closing = diagnostic["message"][-2].encode("ascii")
+    stripped = lines[index].strip()
+
+    if not stripped or stripped.strip(closing):
+        return False
+
+    candidate = b"".join(lines[:index] + lines[index + 1:])
+
+    try:
+        compile(candidate, name, "exec")
+    except SyntaxError:
+        return False
+
+    fd, temporary = tempfile.mkstemp(
+        prefix=".benoit-", suffix=".tmp", dir=path.parent
+    )
+
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(candidate)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        if path.read_bytes() != original:
+            raise RuntimeError("Source changed during repair")
+
+        os.replace(temporary, path)
+    finally:
+        from pathlib import Path
+        Path(temporary).unlink(missing_ok=True)
+
+    print("BENOIT: deterministic syntax repair:", name)
+    return True
+
+
 def repair(root, instruction, audit_result, tests):
+    if repair_simple_syntax(root, audit_result):
+        return {"mode": "deterministic", "edited": 1}
+
     make_programmer(generate)(root, instruction + "\nBenoit: fix these findings without weakening tests:\n"
                               + json.dumps({"audit": audit_result, "tests": tests})[:12000])
 
