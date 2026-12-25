@@ -1,16 +1,68 @@
 
 import time
+import hashlib
+from pathlib import Path
 from .project_checkpoint import Checkpoint
 
 MAX_FAILURES = 5
 DELAYS = (30, 60, 120, 300, 600)
 
 
+def engine_revision():
+    root = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+
+    for path in sorted(root.glob("*.py")):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes())
+
+    return digest.hexdigest()
+
+
 def ready(mission):
     checkpoint = Checkpoint(mission)
+    state = checkpoint.data
+
+    if "final_report" in state:
+        return True
+
+    if state.get("technical_failures", 0) >= MAX_FAILURES:
+        revision = engine_revision()
+        previous = state.get("failed_engine_revision")
+
+        if not previous:
+            state["failed_engine_revision"] = revision
+            checkpoint.save()
+            return False
+
+        if previous == revision:
+            return False
+
+        cycles = state.setdefault("automatic_recovery_cycles", [])
+
+        if len(cycles) >= 3:
+            return False
+
+        cycles.append({
+            "timestamp": time.time(),
+            "previous_failures": state["technical_failures"],
+            "previous_error": state.get("error_type"),
+            "previous_revision": previous,
+            "new_revision": revision
+        })
+
+        state["technical_failures"] = 0
+        state["retry_after"] = 0
+        state["failed_engine_revision"] = revision
+
+        checkpoint.update(
+            "retry_wait",
+            reason="Automatic recovery after engine upgrade"
+        )
+
     return (
-        checkpoint.data.get("technical_failures", 0) < MAX_FAILURES
-        and time.time() >= checkpoint.data.get("retry_after", 0)
+        state.get("technical_failures", 0) < MAX_FAILURES
+        and time.time() >= state.get("retry_after", 0)
     )
 
 
@@ -21,6 +73,9 @@ def failure(mission, error_type, failure_frames=None):
     exhausted = count >= MAX_FAILURES
 
     delay = DELAYS[min(count - 1, len(DELAYS) - 1)]
+
+    if exhausted:
+        checkpoint.data["failed_engine_revision"] = engine_revision()
 
     checkpoint.data["technical_failures"] = count
     checkpoint.data["retry_after"] = time.time() + delay
