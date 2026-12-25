@@ -12,7 +12,8 @@ from bridge import ollama_probe, project_checkpoint, project_recovery
 from bridge.project_orchestrator import execute_plan, diagnostic
 from bridge.project_programmer import make_programmer, select_existing
 from bridge.project_planner import validate_plan
-from bridge.project_audit_cache import cached_review
+from bridge.project_audit_cache import cached_review, InvalidAuditResponse, REVIEW_SCHEMA
+from bridge import project_adapters
 
 
 class Continuity(unittest.TestCase):
@@ -118,6 +119,40 @@ class Continuity(unittest.TestCase):
                 self.assertFalse(project_recovery.ready(self.m))
         with patch.object(project_recovery, "engine_revision", return_value="v2"):
             self.assertTrue(project_recovery.ready(self.m))
+
+    def test_schema_for_audits_only(self):
+        with patch.object(project_adapters, "request", return_value={
+                "done": True, "response": '{"passed":true,"reason":"ok"}'}) as send:
+            project_adapters.generate_review("a")
+            self.assertEqual(send.call_args.args[1]["format"], REVIEW_SCHEMA)
+            project_adapters.generate("b")
+            self.assertEqual(send.call_args.args[1]["format"], "json")
+
+    def test_repair_format_then_reuse(self):
+        root = self.root / "checkout"
+        good = '{"passed":true,"reason":"verified"}'
+        answers = iter(['{"passed":true}', good])
+        self.assertEqual(cached_review(root, "format", lambda _: next(answers)), good)
+        self.assertEqual(cached_review(root, "format", self.fail), good)
+
+    def test_invalid_synthesis_does_not_pass(self):
+        root = self.root / "checkout"
+        for raw in ['{"passed":true,"reason":null}', '{"passed":"true","reason":"x"}',
+                    '{"passed":false,"passed":true,"reason":"x"}', '{}', '[]', '...',
+                    '{"passed":true,"reason":"  "}', '{"passed":1,"reason":"x"}']:
+            with self.subTest(raw=raw):
+                answers = iter([raw, raw])
+                with self.assertRaises(InvalidAuditResponse):
+                    cached_review(root, "check", lambda _: next(answers))
+                self.assertEqual(list(answers), [])
+        self.assertFalse(list((self.root / "audit").glob("*.json")))
+
+    def test_no_retry_after_rejection(self):
+        for raw in ['{"passed":false,"reason":"defect"}', '{"passed":false}']:
+            answers = iter([raw])
+            result = cached_review(self.root / "checkout", "declined", lambda _: next(answers))
+            self.assertIs(json.loads(result)["passed"], False)
+        self.assertFalse(list((self.root / "audit").glob("*.json")))
 
     def test_damaged_cache(self):
         root = self.root / "checkout"

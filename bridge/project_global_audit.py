@@ -4,7 +4,7 @@ import json
 
 from .project_workspace import git
 from .project_programmer import allowed
-from .project_adapters import generate
+from .project_adapters import generate_review
 from .project_audit_cache import cached_review
 
 
@@ -15,7 +15,7 @@ MAX_BATCH_CHARS = 36000
 
 def audit_global(root, instruction, model=None):
 
-    model = generate if model is None else model
+    model = generate_review if model is None else model
 
     names = sorted(set(filter(None, git(
         root, "diff", "--name-only",
@@ -158,6 +158,7 @@ def audit_global(root, instruction, model=None):
             "batches": results
         }
 
+    print("LOUIS: global audit synthesis", flush=True)
     synthesis = json.loads(cached_review(root, prompt, model))
 
     if not isinstance(synthesis, dict):

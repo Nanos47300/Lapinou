@@ -13,9 +13,9 @@ import private_worker as worker
 import spool
 from bridge import project_checkpoint as cp, project_workspace as ws
 from bridge import project_registry as reg, project_adapters as adapters
-from bridge import project_runner as runner, project_global_audit as ga
+from bridge import project_runner as runner
 from bridge import project_decomposed_engine as engine
-from bridge import project_finalization as final
+from bridge import project_finalization as final, project_recovery as recovery
 from bridge.project_integration import current_commit
 from bridge.ollama_probe import MODEL, request
 
@@ -100,6 +100,27 @@ def rehearsal(temp, real):
                   "audit", result.get("audit", {}).get("passed"),
                   "tests", result.get("tests", {}).get("passed"), flush=True)
 
+    def run_until_report(m):
+        # The real mailbox polls again after a delay. Keep this isolated
+        # workspace alive for exactly the same recovery window.
+        pending = spool.ROOT / (m["id"] + ".json")
+        for _ in range(recovery.MAX_FAILURES + 1):
+            worker.run()
+            if pending.is_file():
+                return
+            state = cp.Checkpoint(m).data
+            if (state.get("stage") != "retry_wait"
+                    or state.get("technical_failures", 0) >= recovery.MAX_FAILURES):
+                break
+            wait = max(0, state["retry_after"] - time.time())
+            if wait > max(recovery.DELAYS) + 1:
+                break
+            print("RETRY", state.get("error_type"), "failure", state["technical_failures"],
+                  "wait seconds", round(wait, 1), flush=True)
+            time.sleep(wait + 0.05)
+        print_failure(m)
+        raise RuntimeError("No report within the worker recovery budget")
+
     def status(m):
         p = spool.ROOT / (m["id"] + ".json")
         if not p.exists():
@@ -124,7 +145,20 @@ def rehearsal(temp, real):
             return dict(original_build(), runner=isolated, delivery=forbidden)
         adapters.build_adapters = local_adapters
     else:
-        def mock_model(prompt):
+        # Exercise the actual retry state transition without a 30 s CI delay.
+        recovery.DELAYS = (1,) * recovery.MAX_FAILURES
+        audit_calls = {"batch": 0, "synthesis": 0}
+
+        def mock_model(prompt, *, output_format="json"):
+            if "Louis:" in prompt:
+                require(output_format == adapters.REVIEW_SCHEMA, "Audit schema missing")
+                if "Louis: audit this batch" in prompt:
+                    audit_calls["batch"] += 1
+                if "Louis: review the combined" in prompt:
+                    audit_calls["synthesis"] += 1
+                    if audit_calls["synthesis"] <= 2:
+                        return '{"passed":true,"reason":null}'
+                return '{"passed":true,"reason":"fixture"}'
             if prompt.startswith("You are a software project planner"):
                 return json.dumps({"tasks": [dict(id="A", instruction="first"),
                                              dict(id="B", instruction="second", depends_on=["A"])]})
@@ -136,10 +170,8 @@ def rehearsal(temp, real):
                 code = ("from addition import add\ndef twice(x): return add(x,x)\n"
                         if second else "def add(a,b): return a+b\n")
                 return json.dumps({"edits": [dict(path=name, content=code)]})
-            if prompt.startswith("Louis:"):
-                return '{"passed":true,"reason":"fixture"}'
             raise AssertionError("Unknown prompt")
-        adapters.generate = ga.generate = mock_model
+        adapters.generate = mock_model
         def simulated(root, project):
             require((root / "addition.py").is_file(), "Missing first file")
             if root.parent.name.startswith("FINAL-"):
@@ -149,7 +181,7 @@ def rehearsal(temp, real):
 
     m = mission(41201)
     try:
-        worker.run()
+        run_until_report(m)
     except InterruptedRehearsal:
         pass
     else:
@@ -158,7 +190,7 @@ def rehearsal(temp, real):
     first = current_commit(repo, m["id"])
     require(first != base and git("rev-parse", first + "^") == base, "Invalid first commit")
     os.environ["LAPINOU_DECOMPOSED_EXECUTION"] = "0"
-    worker.run()
+    run_until_report(m)
     report = status(m)
     spool.enqueue(m["id"], report)
     try:
@@ -183,6 +215,11 @@ def rehearsal(temp, real):
     require("global_testing" in phases and "integration" in phases, "Missing telemetry")
     print("PASS 2 tasks, saved plan, resume, local validation, checkout unchanged")
     if not real:
+        require(audit_calls == {"batch": 1, "synthesis": 3}, "Unexpected audit calls")
+        require(phases.count("retry_wait") == 1 and phases.count("global_testing") == 1,
+                "Invalid recovery after malformed synthesis")
+        require(cp.Checkpoint(m).data.get("technical_failures") == 0, "Failure count not reset")
+        print("PASS malformed synthesis, scheduled retry, cached batch, no repeated task")
         denied = final.finalize_mission(m, runner=forbidden, auditor=lambda *a: dict(passed=False))
         require(denied["status"] == "validation_failed", "Negative audit accepted")
         blocked = final.finalize_mission(m, runner=lambda *a: dict(passed=False, infrastructure_error=True))
