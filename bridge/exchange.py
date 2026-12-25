@@ -126,9 +126,65 @@ def send_report(mission_id, report):
     )
 
     if target.exists():
-        if target.read_text(encoding="utf-8") == payload:
+        previous = json.loads(
+            target.read_text(encoding="utf-8-sig")
+        )
+
+        if previous == report:
             return False
-        raise RuntimeError("Report already exists")
+
+        checkpoint = (
+            Path.home() / "Lapinou-Workspace"
+            / "checkpoints" / (mission_id + ".json")
+        )
+
+        if not checkpoint.is_file():
+            raise RuntimeError("Report already exists")
+
+        state = json.loads(
+            checkpoint.read_text(encoding="utf-8")
+        )
+
+        expected = dict(state.get("final_report") or {})
+        expected["mission_id"] = mission_id
+
+        authorized_replacement = (
+            previous.get("mission_id") == mission_id
+            and previous.get("status") == "rejected"
+            and report.get("mission_id") == mission_id
+            and report.get("status") in {
+                "delivered_for_review", "no_changes"
+            }
+            and state.get("mission_id") == mission_id
+            and state.get("stage") in {
+                "completed", "no_changes"
+            }
+            and bool(state.get("previous_reports"))
+            and expected == report
+        )
+
+        if not authorized_replacement:
+            raise RuntimeError("Report already exists")
+
+        import hashlib
+        archive = (
+            Path.home() / "Lapinou-Workspace"
+            / "report-archives"
+        )
+        archive.mkdir(parents=True, exist_ok=True)
+
+        original = target.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+
+        backup = archive / (mission_id + "-" + digest + ".json")
+
+        if not backup.exists():
+            backup.write_bytes(original)
+
+        if backup.read_bytes() != original:
+            raise RuntimeError("Report archive mismatch")
+
+        print("PREVIOUS REPORT ARCHIVED:", mission_id)
 
     target.write_text(payload, encoding="utf-8")
 
