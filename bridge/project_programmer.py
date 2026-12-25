@@ -15,6 +15,8 @@ MAX_CONTEXT = 48000
 def allowed(root, name):
     if not isinstance(name, str) or ":" in name or "\\" in name:
         raise ValueError("Invalid source name")
+    # Windows TEMP can use an 8.3 alias while source_path returns the long path.
+    root = Path(root).resolve(strict=True)
     path = source_path(root, name)
     parts = path.relative_to(root).parts
     if any(p.startswith(".") or p.lower() in BLOCKED for p in parts):
@@ -178,7 +180,7 @@ def save_transaction(root, instruction, pending, phase='programming'):
     entries = []
 
     for path, content in pending.items():
-        name = path.relative_to(root).as_posix()
+        name = path.relative_to(Path(root).resolve(strict=True)).as_posix()
         allowed(root, name)
 
         data = content.encode("utf-8")
@@ -308,6 +310,7 @@ def select_existing(root, inventory, requested, changed, instruction, generate):
 def make_programmer(generate, phase='programming'):
     """generate(prompt) must return a JSON string from the local model."""
     def program(root, instruction):
+        root = Path(root).resolve(strict=True)
         recovered = resume_transaction(root, instruction, phase)
         if recovered is not None:
             return recovered
