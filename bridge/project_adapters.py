@@ -8,13 +8,34 @@ from .project_delivery import deliver
 def generate(prompt):
     if len(prompt) > 100000:
         raise ValueError("Model context exceeds configured limit")
-    result = request("/api/generate", {
-        "model": MODEL, "prompt": prompt, "stream": True, "format": "json",
-        "options": {"num_ctx": 32768, "num_predict": 4096, "temperature": 0.1}
-    })
-    if not result.get("done") or result.get("done_reason") == "length":
-        raise RuntimeError("Incomplete model response")
-    return result["response"]
+
+    for limit in (4096, 8192):
+        result = request("/api/generate", {
+            "model": MODEL,
+            "prompt": prompt,
+            "stream": True,
+            "format": "json",
+            "options": {
+                "num_ctx": 32768,
+                "num_predict": limit,
+                "temperature": 0.1
+            }
+        })
+
+        if not result.get("done"):
+            raise RuntimeError("Incomplete model response")
+
+        if result.get("done_reason") == "length":
+            continue
+
+        response = result.get("response")
+        if not isinstance(response, str) or not response.strip():
+            raise RuntimeError("Empty model response")
+
+        return response
+
+    raise RuntimeError("Model output budget exhausted")
+
 
 def audit(root, instruction):
     names = set(filter(None, git(root, "diff", "--name-only", "-z", "HEAD").split("\x00")))
