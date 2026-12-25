@@ -14,7 +14,7 @@ def ready(mission):
     )
 
 
-def failure(mission, error_type):
+def failure(mission, error_type, failure_frames=None):
     checkpoint = Checkpoint(mission)
 
     count = checkpoint.data.get("technical_failures", 0) + 1
@@ -28,6 +28,7 @@ def failure(mission, error_type):
     checkpoint.update(
         "recovery_required" if exhausted else "retry_wait",
         error_type=error_type,
+        failure_frames=failure_frames or [],
         technical_failures=count,
         retry_seconds=delay
     )

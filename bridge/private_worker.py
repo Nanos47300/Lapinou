@@ -117,7 +117,14 @@ def run():
                     sys.path.insert(0, parent)
                 from bridge import project_recovery
                 if not project_recovery.ready(mission):
-                    activity(mission_id, "retry_wait", mission_type)
+                    from bridge.project_checkpoint import Checkpoint
+                    state = Checkpoint(mission).data
+                    phase = (
+                        "recovery_required"
+                        if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES
+                        else "retry_wait"
+                    )
+                    activity(mission_id, phase, mission_type)
                     continue
 
                 from bridge.project_registry import get
@@ -151,7 +158,8 @@ def run():
                 try:
                     recovery = project_recovery.failure(
                         mission,
-                        report.get("error_type", "InfrastructureError")
+                        report.get("error_type", "InfrastructureError"),
+                        report.get("failure_frames", [])
                     )
                     activity(
                         mission_id,
