@@ -6,16 +6,16 @@ import exchange
 from mission_protocol import valid_id, authorized
 from ollama_probe import request, MODEL
 
-def activity(mission_id, phase, mission_type):
+def activity(mission_id, phase, mission_type, **details):
     # Telemetry must never interrupt a project mission.
     try:
-        _write_activity(mission_id, phase, mission_type)
+        _write_activity(mission_id, phase, mission_type, **details)
     except OSError:
         return False
     return True
 
 
-def _write_activity(mission_id, phase, mission_type):
+def _write_activity(mission_id, phase, mission_type, **details):
     import os
     import time
     import tempfile
@@ -24,6 +24,9 @@ def _write_activity(mission_id, phase, mission_type):
     data = {"mission_id": mission_id, "phase": phase,
             "mission_type": mission_type, "updated_at": time.time(),
             "pid": os.getpid()}
+    for key in ("task", "attempt", "completed", "total"):
+        if key in details:
+            data[key] = details[key]
     agents = {
         "project_preflight": "Lapinou",
         "workspace": "Lapinou",
@@ -32,6 +35,13 @@ def _write_activity(mission_id, phase, mission_type):
         "testing": "Bubblewrap",
         "repair": "Benoit",
         "delivery": "Lapinou",
+        "planning": "Qwen",
+        "task_execution": "Lapinou",
+        "plan_finished": "Lapinou",
+        "global_audit": "Louis",
+        "global_testing": "Bubblewrap",
+        "consolidated_delivery": "Lapinou",
+        "integration": "Lapinou",
         "retry_wait": "Lapinou",
         "recovery_required": "Lapinou",
         "completed": "Lapinou"
@@ -40,7 +50,10 @@ def _write_activity(mission_id, phase, mission_type):
     data["agent"] = agents.get(phase, "Lapinou")
     data["active"] = phase in {
         "project_preflight", "workspace", "programming",
-        "audit", "testing", "repair", "delivery"
+        "audit", "testing", "repair", "delivery",
+        "planning", "task_execution", "plan_finished",
+        "global_audit", "global_testing",
+        "consolidated_delivery", "integration", "task_delivery"
     }
 
     fd, name = tempfile.mkstemp(dir=root, suffix=".tmp")
@@ -167,13 +180,89 @@ def run():
                     raise PermissionError("Project execution not locally enabled")
                 # Fail closed until the real agent adapters and execution isolation
                 # have been installed and validated.
-                from bridge.project_adapters import build_adapters
+                from bridge.project_adapters import build_adapters, generate
                 from bridge.project_engine import execute
+                from bridge.project_checkpoint import Checkpoint
+                from bridge.project_decomposed_engine import execute_decomposed
+                from bridge.project_finalization import finalize_mission
+
                 adapters = build_adapters()
-                report = execute(
-                    mission, **adapters,
-                    progress=lambda event: activity(
-                        mission_id, event["stage"], mission_type)
+                checkpoint = Checkpoint(mission)
+
+                current = {}
+
+                def progress(event):
+                    stage = event["stage"]
+                    if stage == "task_execution":
+                        summary = event["summary"]
+                        current.update(task=event["task"], attempt=event["attempt"],
+                                       completed=summary["completed"], total=summary["total"])
+                    elif stage == "plan_finished":
+                        current.clear()
+                    if current and stage in {"delivery", "completed", "no_changes", "rejected"}:
+                        stage = "task_" + stage
+                    activity(mission_id, stage, mission_type, **current)
+
+                mode = checkpoint.data.get("dispatch_mode")
+
+                if mode is None:
+                    legacy = (
+                        "base" in checkpoint.data
+                        or "programming_completed" in checkpoint.data
+                        or "execution_mode" in checkpoint.data
+                        or "technical_failures" in checkpoint.data
+                        or "final_report" in checkpoint.data
+                    )
+
+                    if "integration_origin" in checkpoint.data:
+                        mode = "decomposed"
+                    elif legacy:
+                        mode = "classic"
+                    elif os.environ.get(
+                        "LAPINOU_DECOMPOSED_EXECUTION"
+                    ) == "1":
+                        mode = "decomposed"
+                    else:
+                        mode = "classic"
+
+                    checkpoint.data["dispatch_mode"] = mode
+                    checkpoint.save()
+
+                if mode == "classic":
+                    report = execute(
+                        mission,
+                        **adapters,
+                        progress=progress
+                    )
+
+                elif mode == "decomposed":
+                    activity(
+                        mission_id,
+                        "planning",
+                        mission_type
+                    )
+
+                    execute_decomposed(
+                        mission,
+                        generate=generate,
+                        adapters=adapters,
+                        progress=progress
+                    )
+
+                    report = finalize_mission(
+                        mission,
+                        runner=adapters["runner"],
+                        progress=progress,
+                        allow_delivery=False
+                    )
+
+                else:
+                    raise RuntimeError("Unknown dispatch mode")
+
+                activity(
+                    mission_id,
+                    report["status"] if mode == "decomposed" else "execution_returned",
+                    mission_type
                 )
             except Exception as exc:
                 report = {"status": "blocked", "error_type": type(exc).__name__}

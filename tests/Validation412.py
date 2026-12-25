@@ -1,0 +1,208 @@
+"""Independent V4.12 rehearsal. No live mailbox, project, branch, or push."""
+import argparse
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "bridge")]
+import private_worker as worker
+import spool
+from bridge import project_checkpoint as cp, project_workspace as ws
+from bridge import project_registry as reg, project_adapters as adapters
+from bridge import project_runner as runner, project_global_audit as ga
+from bridge import project_decomposed_engine as engine
+from bridge import project_finalization as final
+from bridge.project_integration import current_commit
+from bridge.ollama_probe import MODEL, request
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def forbidden(*args, **kwargs):
+    raise AssertionError("Unexpected external delivery")
+
+
+def rehearsal(temp, real):
+    repo = temp / "r"
+    repo.mkdir()
+    git = lambda *args: ws.git(repo, *args)
+    os.environ.update(LOCALAPPDATA=str(temp), GIT_ALLOW_PROTOCOL="file",
+                      LAPINOU_PROJECT_EXECUTION="1", LAPINOU_DECOMPOSED_EXECUTION="1")
+    git("init", "-q", "-b", "dev")
+    git("config", "user.name", "Lapinou local test")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "commit.gpgsign", "false")
+    remote = "https://github.com/example/offline.git"
+    git("remote", "add", "origin", remote)
+    (repo / "README.md").write_text("Python arithmetic exercise\n")
+    git("add", "README.md")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    reg.CONFIG = temp / "projects.json"
+    reg.CONFIG.write_text(json.dumps({"test": dict(enabled=True, root=str(repo),
+                                                    remote=remote, branch="dev")}))
+    cp.ROOT = temp / "cp"
+    ws.WORKSPACE_ROOT = temp / "w"
+    worker.exchange.ROOT = temp / "mail"
+    spool.ROOT = temp / "spool"
+    final.deliver_consolidated = forbidden
+    phases = []
+    calls = []
+    original = worker.activity
+    original_build = adapters.build_adapters
+    original_git = ws.git
+
+    def local_source(root, *args):
+        if args == ("fetch", "origin", "dev"):
+            return ""
+        if args == ("rev-parse", "FETCH_HEAD"):
+            return base
+        return original_git(root, *args)
+
+    engine.git = local_source
+
+    def activity(mid, phase, kind, **info):
+        original(mid, phase, kind, **info)
+        print(mid, phase, info, flush=True)
+        phases.append(phase)
+        if phase == "task_execution" and info["completed"] == 1 and not calls:
+            calls.append("interrupted")
+            raise InterruptedRehearsal()
+
+    worker.activity = activity
+
+    def mission(number):
+        m = dict(id="TEST-" + str(number), public_test=True, type="project_development_v1",
+                 project="test", instruction=(
+                     "Exactly two ordered tasks. First create only addition.py defining add(a,b) "
+                     "returning a+b. Then create only double.py importing add from addition and "
+                     "defining twice(x) returning add(x,x). Only these two files. No tests or docs. "
+                     "An external runner tests each step. Each task implements only its own file."))
+        path = temp / (m["id"] + ".json")
+        path.write_text(json.dumps(m))
+        worker.exchange.receive = lambda: [path]
+        return m
+
+    def status(m):
+        p = spool.ROOT / (m["id"] + ".json")
+        state = cp.Checkpoint(m).data
+        require(p.exists(), (state.get("error_type"), state.get("failure_frames")))
+        return spool.load(p)
+
+    if real:
+        models = {m["name"] for m in request("/api/tags")["models"]}
+        require(MODEL in models, "Missing " + MODEL)
+        config = temp / "tests.json"
+        def isolated(root, project):
+            code = "from addition import add; assert add(2, 3)==5 and add(0,-2)==-2"
+            if (root / "double.py").exists() or root.parent.name.startswith("FINAL-"):
+                code += "; from double import twice; assert twice(7)==14 and twice(-2)==-4"
+            config.write_text(json.dumps({"test": [["/usr/bin/python3", "-c", code]]}))
+            return runner.run(root, project, config)
+        def local_adapters():
+            return dict(original_build(), runner=isolated, delivery=forbidden)
+        adapters.build_adapters = local_adapters
+    else:
+        def mock_model(prompt):
+            if prompt.startswith("You are a software project planner"):
+                return json.dumps({"tasks": [dict(id="A", instruction="first"),
+                                             dict(id="B", instruction="second", depends_on=["A"])]})
+            if prompt.startswith("Select existing"):
+                return '{"files":[]}'
+            if prompt.startswith("Implement"):
+                second = "Current task:\\nsecond" in prompt
+                name = "double.py" if second else "addition.py"
+                code = ("from addition import add\ndef twice(x): return add(x,x)\n"
+                        if second else "def add(a,b): return a+b\n")
+                return json.dumps({"edits": [dict(path=name, content=code)]})
+            if prompt.startswith("Louis:"):
+                return '{"passed":true,"reason":"fixture"}'
+            raise AssertionError("Unknown prompt")
+        adapters.generate = ga.generate = mock_model
+        def simulated(root, project):
+            require((root / "addition.py").is_file(), "Missing first file")
+            if root.parent.name.startswith("FINAL-"):
+                require((root / "double.py").is_file(), "Missing second file")
+            return dict(passed=True)
+        adapters.build_adapters = lambda: dict(original_build(), runner=simulated, delivery=forbidden)
+
+    m = mission(41201)
+    try:
+        worker.run()
+    except InterruptedRehearsal:
+        pass
+    else:
+        state = cp.Checkpoint(m).data
+        raise RuntimeError(("No interruption after first task", state.get("error_type"),
+                            state.get("failure_frames"), {k: v.get("errors") for k,v in state.get("task_plan", {}).items()}))
+    first = current_commit(repo, m["id"])
+    require(first != base and git("rev-parse", first + "^") == base, "Invalid first commit")
+    os.environ["LAPINOU_DECOMPOSED_EXECUTION"] = "0"
+    worker.run()
+    report = status(m)
+    spool.enqueue(m["id"], report)
+    try:
+        spool.enqueue(m["id"], dict(report, status="conflict"))
+    except RuntimeError:
+        require(status(m) == report, "Pending report overwritten")
+    else:
+        raise AssertionError("Conflicting report accepted")
+    require(report["status"] == "validated_local" and report["publication_blocked"], report["status"])
+    require(report["summary"]["completed"] == 2 and phases.count("programming") == 2,
+            "Unexpected repeated work")
+    last = current_commit(repo, m["id"])
+    require(git("rev-parse", last + "^") == first, "Invalid ancestry")
+    require(git("diff", "--name-only", base, last).splitlines() == ["addition.py", "double.py"],
+            "Unexpected files")
+    require(git("rev-parse", "HEAD") == base and not git("status", "--porcelain"), "Source changed")
+    require("global_testing" in phases and "integration" in phases, "Missing telemetry")
+    print("PASS 2 tasks, saved plan, resume, local validation, checkout unchanged")
+    if not real:
+        denied = final.finalize_mission(m, runner=forbidden, auditor=lambda *a: dict(passed=False))
+        require(denied["status"] == "validation_failed", "Negative audit accepted")
+        blocked = final.finalize_mission(m, runner=lambda *a: dict(passed=False, infrastructure_error=True))
+        require(blocked["status"] == "blocked", "Infrastructure failure misclassified")
+        print("PASS negative audit and unavailable runner")
+        m = mission(41202)
+        c = cp.Checkpoint(m)
+        c.data.update(base=base, final_report={"status": "no_changes"})
+        c.save()
+        os.environ["LAPINOU_DECOMPOSED_EXECUTION"] = "1"
+        worker.run()
+        require(cp.Checkpoint(m).data["dispatch_mode"] == "classic"
+                and status(m)["status"] == "no_changes", "Classic route changed")
+        print("PASS legacy checkpoint")
+    worker.activity = original
+    adapters.build_adapters = original_build
+    return {"first": first, "last": last, "status": report["status"]}
+
+
+class InterruptedRehearsal(BaseException):
+    pass
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--real", action="store_true")
+    parser.add_argument("--hours", type=float, default=0)
+    args = parser.parse_args()
+    require(sys.version_info[:2] == (3, 12), "Use Python 3.12")
+    require(not args.hours or (args.real and 0 < args.hours <= 168), "Invalid duration")
+    print("REAL Ollama + Bubblewrap" if args.real else "SIMULATED agents + real Git", flush=True)
+    started = time.monotonic()
+    count = 0
+    while True:
+        with tempfile.TemporaryDirectory(dir=ROOT.parent, prefix="L") as name:
+            result = rehearsal(Path(name).resolve(), args.real)
+        count += 1
+        elapsed = time.monotonic() - started
+        print(json.dumps(dict(real=args.real, completed=count, seconds=elapsed, **result)), flush=True)
+        if elapsed >= args.hours * 3600:
+            break

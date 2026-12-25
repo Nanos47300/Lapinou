@@ -40,7 +40,15 @@ def enqueue(mission_id, report):
             handle.flush()
             os.fsync(handle.fileno())
 
-        os.link(temporary, target)
+        try:
+            if os.name == "nt":
+                # Atomic, same directory, never overwrite a pending report.
+                os.rename(temporary, target)
+            else:
+                os.link(temporary, target)
+        except FileExistsError:
+            if target.read_text(encoding="utf-8") != payload:
+                raise RuntimeError("Conflicting report")
 
     finally:
         Path(temporary).unlink(missing_ok=True)

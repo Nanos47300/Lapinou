@@ -6,9 +6,11 @@ from .project_delivery_recovery import recover_delivery
 from .project_registry import get
 from .project_workspace import workspace, git
 from .project_programmer import transaction_path
+from .project_local_delivery import deliver_local, recover_local
 
 def execute(mission, *, programmer, auditor, repairer, runner, delivery,
-            progress=None, registry_path=None, max_repairs=2):
+            progress=None, registry_path=None, max_repairs=2,
+            integration_base=None, local_only=False):
     if not isinstance(mission, dict) or mission.get("type") != "project_development_v1":
         raise ValueError("Unsupported project mission")
     mission_id = mission.get("id")
@@ -19,8 +21,34 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
         raise ValueError("Invalid instruction")
     if type(max_repairs) is not int or not 0 <= max_repairs <= 5:
         raise ValueError("Invalid repair budget")
+    if type(local_only) is not bool:
+        raise ValueError("Invalid delivery mode")
+
+    if local_only != (integration_base is not None):
+        raise ValueError("Inconsistent integration mode")
+
+    if local_only:
+        delivery = deliver_local
+
     project = get(mission.get("project"), registry_path)
     checkpoint = Checkpoint(mission)
+
+    mode = {
+        "local_only": local_only,
+        "integration_base": integration_base
+    }
+
+    saved_mode = checkpoint.data.get("execution_mode")
+
+    if saved_mode is not None and saved_mode != mode:
+        raise RuntimeError("Mission execution mode changed")
+
+    if saved_mode is None:
+        if local_only and checkpoint.data.get("base") is not None:
+            raise RuntimeError("Cannot convert existing mission to local task")
+
+        checkpoint.data["execution_mode"] = mode
+        checkpoint.save()
 
     if "final_report" in checkpoint.data:
         return checkpoint.data["final_report"]
@@ -35,7 +63,9 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
         if progress is not None:
             progress({"mission_id": mission_id, "stage": stage, **details})
     report("workspace")
-    with workspace(project, mission_id) as root:
+    with workspace(
+        project, mission_id, integration_base
+    ) as root:
         head = git(root, "rev-parse", "HEAD")
         base = checkpoint.data.get("base", head)
 
@@ -51,14 +81,15 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
                 raise RuntimeError("Missing or invalid delivery proof")
 
             report("delivery")
-            result = recover_delivery(root, project, mission_id, base)
+            recovery = recover_local if local_only else recover_delivery
+            result = recovery(root, project, mission_id, base)
 
             if result is None:
                 raise RuntimeError("Missing recovery commit")
 
             report("completed")
             return finish({
-                "status": "delivered_for_review",
+                "status": "completed" if local_only else "delivered_for_review",
                 "id": mission_id,
                 "delivery": result,
                 "recovered": True
@@ -174,8 +205,18 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
 
                 report("delivery")
                 result = delivery(root, project, mission_id, base)
+
+                if local_only:
+                    if result.get("local_only") is not True:
+                        raise RuntimeError("Invalid local delivery")
+
+                    if result.get("base") != base:
+                        raise RuntimeError("Local delivery base mismatch")
+
+                    if result.get("tree") != tree:
+                        raise RuntimeError("Local delivery tree mismatch")
                 report("completed")
-                return finish({"status": "delivered_for_review", "id": mission_id,
+                return finish({"status": "completed" if local_only else "delivered_for_review", "id": mission_id,
                         "delivery": result, "attempt": attempt})
             if attempt < max_repairs:
                 checkpoint.data["pending_repair"] = {

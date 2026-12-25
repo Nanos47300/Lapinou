@@ -17,11 +17,18 @@ WORKSPACE_ROOT = Path.home() / "Lapinou-Workspace" / "projects"
 
 
 @contextmanager
-def workspace(project, mission_id):
+def workspace(project, mission_id, integration_base=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", mission_id):
         raise ValueError("Invalid mission identifier")
 
     root = project.root.resolve(strict=True)
+
+    if integration_base is not None:
+        from .project_integration import validate_commit
+        validate_commit(integration_base)
+
+        if git(root, "cat-file", "-t", integration_base) != "commit":
+            raise RuntimeError("Invalid integration base")
 
     if git(root, "remote", "get-url", "origin") != project.remote:
         raise PermissionError("Unexpected Git remote")
@@ -50,6 +57,9 @@ def workspace(project, mission_id):
 
         base = base_file.read_text(encoding="utf-8").strip()
 
+        if integration_base is not None and base != integration_base:
+            raise RuntimeError("Saved workspace base differs from integration base")
+
         if not re.fullmatch(r"[a-f0-9]{40,64}", base):
             raise RuntimeError("Invalid saved base")
 
@@ -60,16 +70,31 @@ def workspace(project, mission_id):
         yield target
         return
 
+    # A crash can leave a pinned base before worktree creation.
+    # Only retry this gap for tasks whose parent can verify the exact commit.
     if base_file.exists():
-        raise RuntimeError("Incomplete workspace requires recovery")
+        if (integration_base is None or base_file.is_symlink()
+                or base_file.read_text(encoding="utf-8").strip() != integration_base
+                or target.is_symlink()):
+            raise RuntimeError("Incomplete workspace requires recovery")
+        if ("worktree " + target.resolve().as_posix()).casefold() in git(
+                root, "worktree", "list", "--porcelain").casefold().splitlines():
+            raise RuntimeError("Missing registered workspace requires recovery")
 
     if git(root, "status", "--porcelain", "--untracked-files=no"):
         raise RuntimeError("Tracked project files are modified")
 
-    git(root, "fetch", "origin", project.branch)
-    base = git(root, "rev-parse", "--verify", "FETCH_HEAD")
+    if integration_base is None:
+        git(root, "fetch", "origin", project.branch)
+        base = git(root, "rev-parse", "--verify", "FETCH_HEAD")
+    else:
+        base = integration_base
+        print("LAPINOU: inherited integration base:", base)
 
-    base_file.write_text(base, encoding="utf-8")
+    if not base_file.exists():
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as handle:
+            handle.write(base.encode("ascii"))
+        Path(handle.name).replace(base_file)
 
     git(root, "worktree", "add", "--detach", str(target), base)
 

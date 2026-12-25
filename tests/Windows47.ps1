@@ -60,6 +60,7 @@ try {
     Run $Installer '-CheckOnly'
     Run $Installer
     Assert (Running) 'Pas de signal de demarrage'
+    Assert (@(Get-ChildItem "$root\Moteur\Versions\4.12-*\bridge\project_decomposed_engine.py").Count -eq 1) 'Moteur absent'
     $ui=Join-Path $root 'Lapinou-Interface.ps1'
     $original=Hash $ui
     $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut("$temp\Startup\Lapinou.lnk")
@@ -92,7 +93,11 @@ try {
     $null=New-Item -ItemType Directory -Path $bad
     Copy-Item "$repo\build","$repo\src" -Destination $bad -Recurse
     [IO.File]::WriteAllText("$bad\src\Lapinou-Interface.ps1",'exit 12')
-    $badInstaller=& "$bad\build\Construire.ps1"
+    $engineZip=Join-Path $temp 'Moteur.zip'
+    $source=[IO.File]::ReadAllText($Installer)
+    $embedded=[regex]::Match($source,'"Moteur.zip":"([a-zA-Z0-9+/=]+)"').Groups[1].Value
+    [IO.File]::WriteAllBytes($engineZip,[Convert]::FromBase64String($embedded))
+    $badInstaller=& "$bad\build\Construire.ps1" -EngineArchive $engineZip
     Run $badInstaller '' $true
     Start-Sleep -Seconds 3
     Assert ((Hash $ui) -eq $original -and (Running)) 'Retour automatique impossible'

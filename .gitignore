@@ -4,3 +4,6 @@ repair_attempts_v2.sqlite3
 repair_attempts_v2.sqlite3-*
 *.v2-backup
 __pycache__/
+/dist/
+/src/surveillance.log
+/Lapinou Test */

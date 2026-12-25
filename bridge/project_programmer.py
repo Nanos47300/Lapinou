@@ -25,6 +25,14 @@ def allowed(root, name):
         raise PermissionError("Protected file")
     return path
 
+def proposal_path(cache, fingerprint):
+    legacy = cache / (fingerprint + ".json")
+    if len(str(legacy)) < 245 or legacy.is_file():
+        return legacy
+    # The record itself is still verified against the complete fingerprint.
+    return cache / (fingerprint[:24] + ".json")
+
+
 def invalidate_proposal(root, prompt, reason):
     import time
     import uuid
@@ -35,7 +43,7 @@ def invalidate_proposal(root, prompt, reason):
         prompt.encode("utf-8")
     ).hexdigest()
 
-    target = cache / (fingerprint + ".json")
+    target = proposal_path(cache, fingerprint)
 
     if not target.is_file():
         return False
@@ -43,7 +51,7 @@ def invalidate_proposal(root, prompt, reason):
     rejected = cache / "rejected"
     rejected.mkdir(parents=True, exist_ok=True)
 
-    identifier = fingerprint + "-" + uuid.uuid4().hex
+    identifier = uuid.uuid4().hex[:16]
 
     destination = rejected / (identifier + ".json")
 
@@ -56,7 +64,7 @@ def invalidate_proposal(root, prompt, reason):
     }
 
     atomic_write(
-        rejected / (identifier + ".diagnostic.json"),
+        rejected / (identifier + ".err"),
         json.dumps(
             diagnostic, ensure_ascii=False
         ).encode("utf-8")
@@ -74,7 +82,7 @@ def persistent_generate(root, prompt, generate):
         prompt.encode("utf-8")
     ).hexdigest()
 
-    target = cache / (fingerprint + ".json")
+    target = proposal_path(cache, fingerprint)
 
     if target.is_file():
         try:

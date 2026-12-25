@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([string]$Destination)
+param([string]$Destination,[string]$EngineArchive)
 if(!$Destination){$Destination=Join-Path $PSScriptRoot "..\dist"}
 $ErrorActionPreference='Stop'
 $files=@('Lapinou.ps1','Lapinou-Interface.ps1','Lapinou-Moteur.ps1','Lapinou-Processus.ps1',
@@ -20,6 +20,8 @@ foreach($name in $files){
     $bundle[$name]=Read-Source $f
 }
 $bundle['Lanceur.cs']=Read-Source (Join-Path $PSScriptRoot 'Lanceur.cs')
+if(!$EngineArchive){$EngineArchive=& "$PSScriptRoot\Construire-Moteur.ps1" -Destination $Destination}
+$bundle['Moteur.zip']=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $EngineArchive).Path))
 $data=ConvertTo-Json -InputObject $bundle -Compress
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($data))).Replace('-','')}finally{$sha.Dispose()}

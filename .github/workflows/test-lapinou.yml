@@ -3,11 +3,12 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
+    branches: [validation-v4.12, stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
   pull_request:
     paths:
       - 'installateurs/**'
       - 'src/**'
+      - 'bridge/**'
       - 'build/**'
       - 'tests/**'
       - '.github/workflows/publier-lapinou.yml'
@@ -22,7 +23,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Installation, interface, reparation et retour automatique V4.7
+      - name: Moteur Python 3.12 et reprise isolee
+        shell: powershell
+        run: |
+          $runtime = py -3.12 -c "import sys;print(sys.executable)"
+          if ($LASTEXITCODE) { throw 'Python 3.12 absent' }
+          $env:PATH = (Split-Path $runtime) + ';' + $env:PATH
+          (Split-Path $runtime) | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+          python -B tests/test_continuity412.py
+          if ($LASTEXITCODE) { throw 'Echec des tests de continuite' }
+          python -B tests/Validation412.py
+          if ($LASTEXITCODE) { throw 'Echec de la reprise' }
+      - name: Installation, interface, reparation et retour automatique V4.12
         shell: powershell
         run: |
           $file = & .\build\Construire.ps1

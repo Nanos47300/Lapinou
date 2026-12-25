@@ -28,6 +28,16 @@ try {
         throw 'Inventaire Python indisponible'
     }
 
+    $untracked = @(git ls-files --others --exclude-standard -- 'bridge/*.py')
+    if ($LASTEXITCODE -ne 0 -or $untracked.Count) {
+        throw ('Modules Python non suivis : ' + ($untracked -join ', '))
+    }
+    foreach ($required in 'mailbox','private_worker','project_decomposed_engine','project_finalization','project_scheduler','project_runner') {
+        if ("bridge/$required.py" -notin $files) { throw "Module absent : $required" }
+    }
+    $dirty = @(git status --porcelain -- bridge)
+    if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'Enregistrer le moteur dans Git avant compilation.' }
+
     $inventory = @(
         foreach ($file in $files) {
             $target = Join-Path $stage $file
@@ -53,6 +63,8 @@ try {
     $manifest | ConvertTo-Json -Depth 6 |
         Set-Content "$stage\manifest.json" -Encoding UTF8
 
+    python -B -c "import sys;sys.exit(0 if sys.version_info[:2] == (3,12) else 1)"
+    if ($LASTEXITCODE) { throw 'Python 3.12 requis' }
     python -m compileall -q "$stage\bridge"
 
     if ($LASTEXITCODE -ne 0) {

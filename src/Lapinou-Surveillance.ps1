@@ -147,13 +147,16 @@ function Refresh-AgentDashboard {
             if (!$alive) {
                 $state = 'Non confirme'
             } elseif ($a -and
-                      $b.phase -eq 'private_exchange' -and
                       $a.pid -eq $b.pid -and
-                      $a.updated_at -ge $b.updated_at -and
+                      (($b.phase -eq 'private_exchange' -and $a.updated_at -ge $b.updated_at) -or
+                       ($b.phase -eq 'waiting' -and $a.phase -in @('retry_wait','recovery_required','validated_local','partial','failed','validation_failed'))) -and
                       $a.agent -eq $name) {
 
                 $mission = [string]$a.mission_id
                 $detail = [string]$a.phase
+                if ($a.task) {
+                    $detail += ' | ' + $a.task + ' | ' + $a.completed + '/' + $a.total + ' | essai ' + $a.attempt
+                }
 
                 $duration = [string][Math]::Max(
                     0,
@@ -180,7 +183,7 @@ function Refresh-AgentDashboard {
                 if ($p -and
                     $p.pid -eq $a.pid -and
                     $p.started_at -ge $a.updated_at -and
-                    $a.phase -in @('programming','audit','repair')) {
+                    $a.phase -in @('programming','audit','repair','planning','global_audit')) {
 
                     $detail += ' | ' + $p.fragments + ' fragments'
                 }

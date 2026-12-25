@@ -1,0 +1,146 @@
+"""Persistent execution of decomposed missions."""
+
+import hashlib
+import subprocess
+
+from .project_decomposition import ensure_plan
+
+
+MAX_TOTAL_ATTEMPTS = 48
+
+
+def task_identifier(mission_id, task_id):
+    value = f"{mission_id}:{task_id}"
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return "TASK-" + digest[:32]
+
+
+def execute_plan(
+    checkpoint,
+    mission,
+    generate,
+    execute_task,
+    progress=None,
+    context=None
+):
+    scheduler = ensure_plan(
+        checkpoint,
+        mission["instruction"],
+        generate,
+        context
+    )
+
+    def report(phase, **details):
+        if progress is not None:
+            progress(phase, **details)
+
+    while not scheduler.finished():
+
+        running = any(
+            task["status"] == "running"
+            for task in scheduler.tasks.values()
+        )
+
+        attempts = sum(
+            task["attempts"]
+            for task in scheduler.tasks.values()
+        )
+
+        if attempts >= MAX_TOTAL_ATTEMPTS and not running:
+
+            for task in scheduler.tasks.values():
+                if task["status"] in {"pending", "retry"}:
+                    task["status"] = "blocked"
+                    task["blocked_reason"] = "Global budget exhausted"
+
+            scheduler.save()
+            break
+
+        task = scheduler.next_task()
+
+        if task is None:
+            raise RuntimeError("Scheduler cannot make progress")
+
+        identifier = task["id"]
+
+        child = {
+            "id": task_identifier(mission["id"], identifier),
+            "type": mission["type"],
+            "project": mission["project"],
+            "instruction": (
+                "Original mission and mandatory restrictions:\n"
+                + mission["instruction"]
+                + "\n\nCurrent task:\n"
+                + task["instruction"]
+                + "\n\nExecute only the current task. "
+                + "Preserve unrelated work and all restrictions."
+            )
+        }
+
+        report(
+            "task_execution",
+            task=identifier,
+            attempt=task["attempts"],
+            summary=scheduler.summary()
+        )
+
+        try:
+            result = execute_task(child)
+
+            if not isinstance(result, dict):
+                raise ValueError("Invalid task result")
+
+        except (OSError, subprocess.SubprocessError) as exc:
+
+            scheduler.fail(
+                identifier,
+                type(exc).__name__ + " (" + str(getattr(exc, "winerror", None) or getattr(exc, "errno", None) or getattr(exc, "returncode", "-")) + ")",
+                retryable=not isinstance(exc, PermissionError)
+            )
+
+            continue
+
+        status = result.get("status")
+
+        if status in {"completed", "no_changes"}:
+
+            scheduler.complete(identifier, result)
+
+        else:
+
+            scheduler.tasks[identifier]["last_result"] = result
+
+            scheduler.fail(
+                identifier,
+                "Task result: " + str(status),
+                retryable=False
+            )
+
+    summary = scheduler.summary()
+
+    if summary["completed"] == summary["total"]:
+        status = "completed"
+
+    elif summary["completed"]:
+        status = "partial"
+
+    else:
+        status = "failed"
+
+    result = {
+        "status": status,
+        "mission_id": mission["id"],
+        "summary": summary,
+        "total_attempts": sum(
+            task["attempts"]
+            for task in scheduler.tasks.values()
+        ),
+        "tasks": scheduler.tasks
+    }
+
+    checkpoint.data["consolidated_report"] = result
+    checkpoint.save()
+
+    report("plan_finished", summary=summary)
+
+    return result

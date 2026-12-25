@@ -7,9 +7,71 @@ $sha=[Security.Cryptography.SHA256]::Create()
 try{$actual=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($payload))).Replace('-','')}finally{$sha.Dispose()}
 if($expected -cne $actual){throw 'Contenu endommage.'}
 $bundle=$payload|ConvertFrom-Json
-$names=@($bundle.PSObject.Properties.Name | Where-Object {$_ -ne 'Lanceur.cs'})
+$names=@($bundle.PSObject.Properties.Name | Where-Object {$_ -notin @('Lanceur.cs','Moteur.zip')})
 if($names.Count -ne 13 -or @($names|Where-Object {$_ -notmatch '^Lapinou(-[a-z]+)?\.ps1$'}).Count){throw 'Manifeste incorrect.'}
-if($CheckOnly){Write-Output 'Lapinou 4.12 - contenu intact';return}
+function Install-VersionedEngine([string]$base) {
+    Add-Type -AssemblyName System.IO.Compression
+    $bytes=[Convert]::FromBase64String($bundle.'Moteur.zip')
+    $stream=[IO.MemoryStream]::new($bytes)
+    $archive=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read)
+    try {
+        $parts=@{}
+        foreach($entry in $archive.Entries) {
+            $key=$entry.FullName.Replace('\','/')
+            if($key -eq 'bridge/'){continue}
+            if($key -cnotmatch '^(manifest\.json|bridge/[A-Za-z0-9_]+\.py)$' -or $parts.ContainsKey($key) -or $entry.Length -gt 2000000){throw "Entree invalide : $key"}
+            $data=[IO.MemoryStream]::new()
+            $inputStream=$entry.Open()
+            try{$inputStream.CopyTo($data);$parts[$key]=$data.ToArray()}finally{$inputStream.Dispose();$data.Dispose()}
+        }
+    } finally {$archive.Dispose();$stream.Dispose()}
+    $manifest=[Text.Encoding]::UTF8.GetString($parts['manifest.json']).TrimStart([char]0xfeff) | ConvertFrom-Json
+    if($manifest.version -ne '4.12' -or $manifest.component -ne 'Lapinou-Moteur' -or $manifest.commit -cnotmatch '^[a-f0-9]{40}$'){throw 'Manifeste moteur incorrect'}
+    $seen=@{}
+    $digestTool=[Security.Cryptography.SHA256]::Create()
+    try {
+        foreach($f in $manifest.files){
+            $key=[string]$f.path
+            if($key -cnotmatch '^bridge/[A-Za-z0-9_]+\.py$' -or $seen.ContainsKey($key) -or !$parts.ContainsKey($key)){throw 'Inventaire moteur incorrect'}
+            $seen[$key]=$true
+            $hash=[BitConverter]::ToString($digestTool.ComputeHash($parts[$key])).Replace('-','')
+            if($hash -ne $f.sha256 -or $parts[$key].Length -ne $f.bytes){throw "Module endommage : $key"}
+        }
+        if($seen.Count+1 -ne $parts.Count){throw 'Modules non declares'}
+        foreach($module in 'mailbox','private_worker','project_decomposed_engine','project_finalization','project_runner'){
+            if(!$seen.ContainsKey("bridge/$module.py")){throw "Module absent : $module"}
+        }
+        if(!$base){return}
+        $versions=Join-Path $base 'Moteur\Versions'
+        Check-Path (Join-Path $base 'Moteur')
+        Check-Path $versions
+        $null=New-Item -ItemType Directory -Force -Path $versions
+        $target=Join-Path $versions ('4.12-'+$manifest.commit.Substring(0,12))
+        Check-Path $target
+        if(Test-Path -LiteralPath $target){
+            Check-Path (Join-Path $target 'bridge')
+            foreach($key in $parts.Keys){
+                $path=Join-Path $target $key
+                Check-Path $path
+                if((Digest $path) -ne [BitConverter]::ToString($digestTool.ComputeHash($parts[$key])).Replace('-','')){throw "Version differente : $key"}
+            }
+            return
+        }
+        $pending=Join-Path $versions ('stage-'+[guid]::NewGuid().ToString('N'))
+        $null=New-Item -ItemType Directory -Path (Join-Path $pending 'bridge') -Force
+        try {
+            foreach($key in $parts.Keys){[IO.File]::WriteAllBytes((Join-Path $pending $key),$parts[$key])}
+            [IO.Directory]::Move($pending,$target)
+        } finally {
+            if([IO.Directory]::Exists($pending)){
+                foreach($key in $parts.Keys){[IO.File]::Delete((Join-Path $pending $key))}
+                [IO.Directory]::Delete((Join-Path $pending 'bridge'))
+                [IO.Directory]::Delete($pending)
+            }
+        }
+    } finally {$digestTool.Dispose()}
+}
+if($CheckOnly){Install-VersionedEngine '';Write-Output 'Lapinou 4.12 - contenu intact';return}
 $prefix='Local\'
 $root=Join-Path $env:LOCALAPPDATA 'Lapinou'
 $startup=[Environment]::GetFolderPath('Startup')
@@ -121,6 +183,7 @@ $prior=$false
 try {
     Check-Path $root
     Check-Path $backups
+    Install-VersionedEngine $root
     $null=New-Item -ItemType Directory -Force -Path $stage,$backups,$startup,$desktop
     foreach($name in $names){
         $path=Join-Path $stage $name
@@ -190,7 +253,7 @@ try {
         else{Rename-Item -LiteralPath $backup -NewName ('Recuperation-'+[IO.Path]::GetFileName($backup))}
         Trim-Managed
     }catch{Report ('Maintenance : '+$_.Exception.Message)}
-    Write-Output 'Lapinou V4.12 installe et redemarre.'
+    Write-Output 'Interface V4.12 redemarree. Moteur installe en parallele, passerelle inchangee.'
 } catch {
     $reason=$_.Exception.Message
     Report $reason

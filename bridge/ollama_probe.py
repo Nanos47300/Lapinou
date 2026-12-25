@@ -46,7 +46,9 @@ def request(path, payload=None):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(BASE + path, data=data,
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as response:
+    # Per-read inactivity limit. A slow stream that makes progress can continue.
+    timeout = 300 if payload is None else min(900, 300 + len(payload.get("prompt", "")) // 150)
+    with urllib.request.urlopen(req, timeout=timeout) as response:
         if payload is not None and payload.get("stream") is True:
             parts = []
             started = time.time()
@@ -63,6 +65,8 @@ def request(path, payload=None):
                 if event.get("error"):
                     raise RuntimeError("Ollama stream error")
                 fragment = event.get("response", "")
+                if not isinstance(fragment, str) or characters + len(fragment) > 250000:
+                    raise ValueError("Invalid or oversized Ollama stream")
                 parts.append(fragment)
 
                 if fragment:

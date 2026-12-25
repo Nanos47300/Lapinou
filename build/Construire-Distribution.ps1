@@ -17,11 +17,14 @@ $stage = Join-Path $env:TEMP (
 $null = New-Item -ItemType Directory -Path $stage
 
 try {
-    $interface = & "$PSScriptRoot\Construire.ps1" -Destination $stage
     $engine = & "$PSScriptRoot\Construire-Moteur.ps1" -Destination $stage
+    $interface = & "$PSScriptRoot\Construire.ps1" -Destination $stage -EngineArchive $engine
+    Copy-Item "$PSScriptRoot\..\tests\Validation412.py" -Destination $stage
+    Copy-Item "$PSScriptRoot\..\tests\Valider-412.ps1" -Destination $stage
+    Copy-Item "$PSScriptRoot\..\docs\Candidat-412.md" -Destination $stage
 
     $inventory = @(
-        foreach ($path in @($interface,$engine)) {
+        foreach ($path in @($interface,$engine,"$stage\Validation412.py","$stage\Valider-412.ps1","$stage\Candidat-412.md")) {
             [ordered]@{
                 name = [IO.Path]::GetFileName($path)
                 bytes = (Get-Item $path).Length

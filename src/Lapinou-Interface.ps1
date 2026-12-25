@@ -139,7 +139,22 @@ function Get-LapinouBridgeSummary {
                         'workspace' {'Lapinou : preparation des sources Git'}
                         'programming' {'Qwen : programmation du projet'}
                         'audit' {'Louis : audit du code'}
-                        'testing' {'Moteur : tests et compilation'}
+                        'testing' {'Bubblewrap : tests isoles'}
+                        'planning' {'Qwen : decoupage de la mission'}
+                        'task_execution' {'Lapinou : preparation de la tache'}
+                        'task_delivery' {'Lapinou : enregistrement local'}
+                        'task_completed' {'Tache validee localement'}
+                        'task_no_changes' {'Tache sans modification'}
+                        'task_rejected' {'Tache refusee'}
+                        'integration' {'Lapinou : integration locale'}
+                        'plan_finished' {'Lapinou : bilan des taches'}
+                        'global_audit' {'Louis : audit global'}
+                        'global_testing' {'Bubblewrap : tests globaux'}
+                        'validated_local' {'Mission validee localement'}
+                        'partial' {'Mission partielle, travail conserve'}
+                        'failed' {'Mission en echec'}
+                        'validation_failed' {'Validation globale refusee'}
+                        'consolidated_delivery' {'Lapinou : livraison consolidee'}
                         'repair' {'Benoit : correction'}
                         'delivery' {'GitHub : livraison pour validation'}
                         'completed' {'Mission livree pour validation'}
@@ -151,11 +166,12 @@ function Get-LapinouBridgeSummary {
                         'retrying' {'Lapinou : nouvelle tentative'}
                         default {'Etat non reconnu'}
                     }
+                    if($a.task){$detail+=' | '+$a.task+' (essai '+$a.attempt+', '+$a.completed+'/'+$a.total+' terminees)'}
                     $label+=' | '+$a.mission_id+' : '+$detail
                     $stageAge=[Math]::Max(0,[Math]::Floor(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-[double]$a.updated_at))
                     $label+=' | Dernier changement : '+$stageAge+' s'
 
-                    if ($a.phase -in @('programming','audit','repair')) {
+                    if ($a.phase -in @('programming','audit','repair','planning','global_audit')) {
                         try {
                             $progressFile = Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test\ollama-progress.json'
 

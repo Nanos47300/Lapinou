@@ -11,10 +11,10 @@ PREFIX = ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session
 def run(root, project, config_path=None):
     config_path = RUNNER_CONFIG if config_path is None else Path(config_path)
     if not config_path.is_file():
-        return {'passed': False, 'reason': 'Local test configuration missing'}
+        return {'passed': False, 'infrastructure_error': True, 'reason': 'Local test configuration missing'}
     commands = json.loads(config_path.read_text(encoding='utf-8-sig')).get(project.id, [])
     if not isinstance(commands, list) or not 1 <= len(commands) <= 10:
-        return {'passed': False, 'reason': 'No valid local test commands'}
+        return {'passed': False, 'infrastructure_error': True, 'reason': 'No valid local test commands'}
     for command in commands:
         if not isinstance(command, list) or not command or (not all((isinstance(a, str) and a and ('\x00' not in a) for a in command))):
             raise ValueError('Invalid local command')
@@ -37,5 +37,5 @@ def run(root, project, config_path=None):
                 if result.returncode != 0:
                     return {'passed': False, 'steps': results, 'infrastructure_error': result.returncode in (124, 125, 126, 127, 137) or results[-1]['output'].startswith('bwrap:')}
             except (subprocess.TimeoutExpired, OSError) as exc:
-                return {'passed': False, 'steps': results, 'reason': type(exc).__name__}
+                return {'passed': False, 'steps': results, 'infrastructure_error': True, 'reason': type(exc).__name__}
     return {'passed': True, 'steps': results}
