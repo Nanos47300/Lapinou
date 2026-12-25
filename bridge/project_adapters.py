@@ -30,8 +30,23 @@ def audit(root, instruction):
         if path.suffix == ".py":
             try:
                 compile(source, name, "exec")
-            except SyntaxError:
-                return {"passed": False, "reason": "Python syntax error"}
+            except SyntaxError as exc:
+                diagnostic = {
+                    "type": "SyntaxError",
+                    "file": name,
+                    "line": exc.lineno,
+                    "column": exc.offset,
+                    "message": exc.msg,
+                    "code": (exc.text or "").strip()
+                }
+                return {
+                    "passed": False,
+                    "reason": (
+                        f"Python syntax error in {name}:"
+                        f"{exc.lineno}:{exc.offset}: {exc.msg}"
+                    ),
+                    "diagnostics": [diagnostic]
+                }
         sources[name] = source
     diff = git(root, "diff", "--no-ext-diff", "HEAD")
     result = json.loads(generate(
