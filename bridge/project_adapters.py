@@ -26,7 +26,7 @@ def audit(root, instruction):
         path = allowed(root, name)
         if not path.is_file() or path.stat().st_size > 48000:
             return {"passed": False, "reason": "Unsupported changed file"}
-        source = path.read_text(encoding="utf-8")
+        source = path.read_text(encoding="utf-8-sig")
         if path.suffix == ".py":
             try:
                 compile(source, name, "exec")

@@ -103,9 +103,9 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
                 from .project_programmer import allowed
 
                 changed = git(root, "diff", "--name-only",
-                              "--no-renames", "-z", "HEAD").split("\\x00")
+                              "--no-renames", "-z", "HEAD").split("\x00")
                 added = git(root, "ls-files", "--others",
-                            "--exclude-standard", "-z").split("\\x00")
+                            "--exclude-standard", "-z").split("\x00")
                 names = sorted(set(filter(None, changed + added)))
 
                 if not 1 <= len(names) <= 12:
