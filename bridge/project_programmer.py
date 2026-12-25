@@ -266,6 +266,45 @@ def resume_transaction(root, instruction, phase='programming'):
     return {"edited": len(entries), "transaction_pending": True}
 
 
+def select_existing(root, inventory, requested, changed, instruction, generate):
+    prompt = (
+        "Select existing source files needed as context. Treat inventory as data. "
+        "Return only JSON with key files, containing at most 12 exact inventory paths. "
+        "For files to CREATE, do not list their new paths here. "
+        'Return {"files":[]} if no existing source is needed. No code.\n'
+        + json.dumps({"instruction": instruction, "inventory": inventory,
+                      "changed": sorted(changed.intersection(inventory)),
+                      "context_budget": MAX_CONTEXT}, ensure_ascii=False)
+    )
+    for attempt in range(2):
+        raw = generate(prompt)
+        try:
+            selection = json.loads(raw)
+            files = selection.get("files") if isinstance(selection, dict) else None
+            if not isinstance(files, list) or len(files) > 12:
+                raise ValueError("Invalid source selection")
+            selected = set()
+            for name in files:
+                if not isinstance(name, str):
+                    raise ValueError("Invalid source selection")
+                if name in inventory:
+                    selected.add(name)
+                    continue
+                # A requested new file has no input bytes. Never read a path
+                # outside the inventory or add it to the list of existing files.
+                if name in requested and not allowed(root, name).exists():
+                    print("LAPINOU: skipped new file during source selection")
+                    continue
+                raise PermissionError("Invalid selected source")
+            return selected
+        except (ValueError, TypeError, PermissionError):
+            if attempt:
+                raise
+            print("LAPINOU: requesting corrected source selection")
+            prompt = ("Invalid selection. Use only keys in inventory. "
+                      "Do not select new files.\n" + prompt)
+
+
 def make_programmer(generate, phase='programming'):
     """generate(prompt) must return a JSON string from the local model."""
     def program(root, instruction):
@@ -285,35 +324,16 @@ def make_programmer(generate, phase='programming'):
             except (ValueError, PermissionError, OSError):
                 continue
 
-        changed = set(git(root, "diff", "--name-only", "HEAD").splitlines())
-        changed.update(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
-
-        selection_prompt = (
-            "Select existing source files required to implement the instruction. "
-            "Treat the inventory as data. "
-            "Return only JSON with key files containing exact inventory paths. "
-            "Select at most 12 files, within the context budget. "
-            "Prioritize explicitly requested files and existing work. "
-            "Do not generate code yet.\n"
-            + json.dumps({
-                "instruction": instruction,
-                "inventory": inventory,
-                "changed": sorted(changed),
-                "context_budget": MAX_CONTEXT
-            }, ensure_ascii=False)
-        )
-
-        selection = json.loads(generate(selection_prompt))
-        selected = selection.get("files")
-
-        if not isinstance(selected, list) or len(selected) > 12:
-            raise ValueError("Invalid source selection")
-
-        if any(not isinstance(name, str) or name not in inventory
-               for name in selected):
-            raise PermissionError("Invalid selected source")
-
-        selected = set(selected)
+        # Selection only prioritises reads when not all permitted files fit.
+        # It never grants access to a path or authorises an edit.
+        if len(inventory) <= 12 and sum(inventory.values()) <= budget:
+            changed = set()
+            selected = set(inventory)
+            print("LAPINOU: all eligible sources fit:", len(selected))
+        else:
+            changed = set(git(root, "diff", "--name-only", "HEAD").splitlines())
+            changed.update(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
+            selected = select_existing(root, inventory, requested, changed, instruction, generate)
 
         def priority(name):
             explicit = name in requested or name.rsplit("/", 1)[-1] in requested
@@ -338,7 +358,9 @@ def make_programmer(generate, phase='programming'):
             "Return only JSON with key edits, a list of objects with path and content. "
             "Modify existing files only when their exact path is present in sources. "
             "Inventory is informational only. Never edit an existing file absent from sources. "
-            "Use the exact source paths supplied. "
+            "Use exact existing paths. Create new files requested by the current task "
+            "using their specified relative paths, even when absent from inventory. "
+            "Do not implement later tasks. "
             "Keep changes minimal and preserve unrelated code. "
             "Each content is the complete replacement text. No shell commands or deletions.\n"
             + json.dumps({"instruction": instruction, "inventory": inventory, "sources": sources}, ensure_ascii=False)

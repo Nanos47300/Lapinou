@@ -2,11 +2,30 @@
 
 import hashlib
 import subprocess
+import traceback
+from pathlib import Path
 
 from .project_decomposition import ensure_plan
 
 
 MAX_TOTAL_ATTEMPTS = 48
+
+
+def diagnostic(exc):
+    # No raw command lines, user filenames or model content in exported reports.
+    code = (getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+            or getattr(exc, "returncode", "-"))
+    label = type(exc).__name__ + " (" + str(code) + ")"
+    if isinstance(exc, PermissionError) and str(exc) in {
+        "Invalid selected source", "Protected path", "Unsupported source type",
+        "Protected file", "Source outside inventory", "Invalid recovery source",
+        "Invalid source path", "Symbolic links are not allowed", "Path outside workspace",
+    }:
+        label += " " + str(exc)
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        if Path(frame.filename).parent == Path(__file__).parent:
+            return f"{label} at {Path(frame.filename).name}:{frame.lineno} ({frame.name})"
+    return label
 
 
 def task_identifier(mission_id, task_id):
@@ -94,7 +113,7 @@ def execute_plan(
 
             scheduler.fail(
                 identifier,
-                type(exc).__name__ + " (" + str(getattr(exc, "winerror", None) or getattr(exc, "errno", None) or getattr(exc, "returncode", "-")) + ")",
+                diagnostic(exc),
                 retryable=not isinstance(exc, PermissionError)
             )
 

@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bridge import ollama_probe, project_checkpoint, project_recovery
-from bridge.project_orchestrator import execute_plan
+from bridge.project_orchestrator import execute_plan, diagnostic
+from bridge.project_programmer import make_programmer, select_existing
 from bridge.project_planner import validate_plan
 from bridge.project_audit_cache import cached_review
 
@@ -43,6 +44,53 @@ class Continuity(unittest.TestCase):
                                 self.fail, self.fail)
         self.assertEqual(result, restored)
         return result["tasks"]["A"]
+
+    def test_new_file_in_tiny_project(self):
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        (checkout / "README.md").write_text("Python arithmetic exercise")
+        def respond(prompt):
+            self.assertTrue(prompt.startswith("Implement"))
+            context = json.loads(prompt.split("\n", 1)[1])
+            self.assertEqual(list(context["sources"]), ["README.md"])
+            return json.dumps({"edits": [{"path": "addition.py",
+                                          "content": "def add(a,b): return a+b\n"}]})
+        with patch("bridge.project_programmer.git", side_effect=["README.md\0", ""]):
+            make_programmer(respond)(checkout, "Create addition.py")
+        self.assertTrue((checkout / "addition.py").is_file())
+
+    def test_requested_new_file_does_not_authorize_read(self):
+        inventory = {"old.py": 1}
+        selected = select_existing(self.root, inventory, {"addition.py"}, set(),
+                                   "Create addition.py", lambda _: '{"files":["addition.py","old.py"]}')
+        self.assertEqual(selected, {"old.py"})
+        self.assertEqual(inventory, {"old.py": 1})
+        self.assertFalse((self.root / "addition.py").exists())
+
+    def test_protected_and_unlisted_sources(self):
+        (self.root / "private.py").write_text("not in inventory")
+        for path in ["private.py", "../outside.py", ".git/config", "secret.py", "image.exe"]:
+            with self.subTest(path=path):
+                with self.assertRaises(PermissionError) as error:
+                    select_existing(self.root, {}, {path}, set(), "test",
+                                    lambda _: json.dumps({"files": [path]}))
+                self.assertNotIn(path, diagnostic(error.exception))
+        self.assertIn("Invalid selected source", diagnostic(PermissionError("Invalid selected source")))
+
+    def test_selection_repair(self):
+        responses = iter(['{"files":["unknown.py"]}', '{"files":["old.py"]}'])
+        selected = select_existing(self.root, {"old.py": 1}, set(), set(),
+                                   "edit", lambda _: next(responses))
+        self.assertEqual(selected, {"old.py"})
+
+    def test_protected_edit_still_refused(self):
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        with patch("bridge.project_programmer.git", side_effect=["", ""]):
+            with self.assertRaises(PermissionError):
+                make_programmer(lambda _: '{"edits":[{"path":"secret.py","content":"x"}]}')(
+                    checkout, "create secret.py")
+        self.assertFalse((checkout / "secret.py").exists())
 
     def test_timeout(self):
         self.assertEqual(self.run_plan(TimeoutError())["attempts"], 3)

@@ -90,10 +90,21 @@ def rehearsal(temp, real):
         worker.exchange.receive = lambda: [path]
         return m
 
+    def print_failure(m):
+        state = cp.Checkpoint(m).data
+        print("DIAGNOSTIC", state.get("error_type"), state.get("failure_frames", []))
+        for key, task in state.get("task_plan", {}).items():
+            result = task.get("last_result", {})
+            print("TASK", key, task["status"], "attempts", task["attempts"],
+                  "errors", task.get("errors", []), "result", result.get("status"),
+                  "audit", result.get("audit", {}).get("passed"),
+                  "tests", result.get("tests", {}).get("passed"), flush=True)
+
     def status(m):
         p = spool.ROOT / (m["id"] + ".json")
-        state = cp.Checkpoint(m).data
-        require(p.exists(), (state.get("error_type"), state.get("failure_frames")))
+        if not p.exists():
+            print_failure(m)
+            raise RuntimeError("No report after resume")
         return spool.load(p)
 
     if real:
@@ -105,7 +116,10 @@ def rehearsal(temp, real):
             if (root / "double.py").exists() or root.parent.name.startswith("FINAL-"):
                 code += "; from double import twice; assert twice(7)==14 and twice(-2)==-4"
             config.write_text(json.dumps({"test": [["/usr/bin/python3", "-c", code]]}))
-            return runner.run(root, project, config)
+            result = runner.run(root, project, config)
+            print("BUBBLEWRAP passed", result["passed"], "exit codes",
+                  [s["exit_code"] for s in result.get("steps", [])], flush=True)
+            return result
         def local_adapters():
             return dict(original_build(), runner=isolated, delivery=forbidden)
         adapters.build_adapters = local_adapters
@@ -115,7 +129,7 @@ def rehearsal(temp, real):
                 return json.dumps({"tasks": [dict(id="A", instruction="first"),
                                              dict(id="B", instruction="second", depends_on=["A"])]})
             if prompt.startswith("Select existing"):
-                return '{"files":[]}'
+                raise AssertionError("Unexpected selection on a small project")
             if prompt.startswith("Implement"):
                 second = "Current task:\\nsecond" in prompt
                 name = "double.py" if second else "addition.py"
@@ -139,9 +153,8 @@ def rehearsal(temp, real):
     except InterruptedRehearsal:
         pass
     else:
-        state = cp.Checkpoint(m).data
-        raise RuntimeError(("No interruption after first task", state.get("error_type"),
-                            state.get("failure_frames"), {k: v.get("errors") for k,v in state.get("task_plan", {}).items()}))
+        print_failure(m)
+        raise RuntimeError("First validated task did not reach the interruption checkpoint")
     first = current_commit(repo, m["id"])
     require(first != base and git("rev-parse", first + "^") == base, "Invalid first commit")
     os.environ["LAPINOU_DECOMPOSED_EXECUTION"] = "0"
@@ -154,6 +167,11 @@ def rehearsal(temp, real):
         require(status(m) == report, "Pending report overwritten")
     else:
         raise AssertionError("Conflicting report accepted")
+    if report["status"] != "validated_local":
+        print_failure(m)
+        validation = report.get("validation", {})
+        print("FINAL", report["status"], "audit", validation.get("audit_passed"),
+              "tests", validation.get("tests_passed"), flush=True)
     require(report["status"] == "validated_local" and report["publication_blocked"], report["status"])
     require(report["summary"]["completed"] == 2 and phases.count("programming") == 2,
             "Unexpected repeated work")
@@ -200,7 +218,12 @@ if __name__ == "__main__":
     count = 0
     while True:
         with tempfile.TemporaryDirectory(dir=ROOT.parent, prefix="L") as name:
-            result = rehearsal(Path(name).resolve(), args.real)
+            try:
+                result = rehearsal(Path(name).resolve(), args.real)
+            except Exception as exc:
+                print("STOP", type(exc).__name__, "completed cycles", count,
+                      "elapsed seconds", int(time.monotonic() - started), flush=True)
+                raise
         count += 1
         elapsed = time.monotonic() - started
         print(json.dumps(dict(real=args.real, completed=count, seconds=elapsed, **result)), flush=True)
