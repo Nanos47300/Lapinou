@@ -28,7 +28,7 @@ if (!$acquired) {
 
 $form = New-Object Windows.Forms.Form
 if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
-$form.Text = "Lapinou V4.11 - CMR47"
+$form.Text = "Lapinou V4.12 - CMR47"
 $form.StartPosition = "CenterScreen"
 
 $form.SuspendLayout()
@@ -222,7 +222,7 @@ function Update-LapinouRunner {
     $desk.RunnerStart.Enabled=$state -in 'Off','Failed'
     $desk.RunnerStart.Text=if($state -eq 'Failed'){'Relancer GitHub'}else{'Lancer GitHub'}
     $desk.RunnerStatus.AccessibleName=$desk.RunnerStatus.Text
-    $form.Text='Lapinou V4.11 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
+    $form.Text='Lapinou V4.12 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
     $tray.Text='Lapinou  |  '+$desk.RunnerStatus.Text
     $desk.RunnerState=$state
 }
@@ -257,7 +257,7 @@ function Refresh-Status {
 
     $lines = @(
         "Projet : CMR47"
-        "Version Lapinou : 4.11"
+        "Version Lapinou : 4.12"
         "Moteur Lapinou : $state"
         $script:desk.RunnerStatus.Text
         (Get-LapinouBridgeSummary)
@@ -477,7 +477,7 @@ $form.Controls.Add($reduce)
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Application
-$tray.Text = "Lapinou V4.11 - CMR47"
+$tray.Text = "Lapinou V4.12 - CMR47"
 $tray.Visible = !$env:LAPINOU_TEST_ID
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
@@ -1039,7 +1039,7 @@ $watchLogItem.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList ('"' + $script:watchLog + '"')
 })
-Write-LapinouWatchLog 'Interface V4.11 lancee.'
+Write-LapinouWatchLog 'Interface V4.12 lancee.'
 
 $flutterButton = New-Object Windows.Forms.Button
 $flutterButton.Add_Click({
@@ -1051,7 +1051,7 @@ $flutterButton.Add_Click({
 })
 $form.Controls.Add($flutterButton)
 
-# V4.11 : tableau de surveillance independant du gestionnaire de projets existant.
+# V4.12 : tableau de surveillance independant du gestionnaire de projets existant.
 . "$PSScriptRoot\Lapinou-Surveillance.ps1"
 # Signal interprocessus : une seconde invocation demande a la premiere de se montrer.
 $updateCloseEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,(Get-LapinouObjectName 'LapinouCloseForUpdate31'))
