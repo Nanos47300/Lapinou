@@ -1,7 +1,10 @@
 """Project-specific agent adapters. Review is advisory, not a security sandbox."""
 import json
 from .ollama_probe import request, MODEL
-from .project_programmer import make_programmer, allowed
+from .project_programmer import (
+    make_programmer, allowed,
+    save_transaction, resume_transaction
+)
 from .project_workspace import git
 from .project_delivery import deliver
 
@@ -80,9 +83,7 @@ def audit(root, instruction):
             "reason": str(result.get("reason", ""))[:2000]}
 
 
-def repair_simple_syntax(root, audit_result):
-    import os
-    import tempfile
+def repair_simple_syntax(root, audit_result, repair_instruction):
 
     diagnostics = audit_result.get("diagnostics", [])
 
@@ -138,34 +139,53 @@ def repair_simple_syntax(root, audit_result):
     except SyntaxError:
         return False
 
-    fd, temporary = tempfile.mkstemp(
-        prefix=".benoit-", suffix=".tmp", dir=path.parent
-    )
+    if path.read_bytes() != original:
+        raise RuntimeError("Source changed during repair")
 
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(candidate)
-            handle.flush()
-            os.fsync(handle.fileno())
+        content = candidate.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
 
-        if path.read_bytes() != original:
-            raise RuntimeError("Source changed during repair")
+    save_transaction(
+        root, repair_instruction,
+        {path: content}, "repair"
+    )
 
-        os.replace(temporary, path)
-    finally:
-        from pathlib import Path
-        Path(temporary).unlink(missing_ok=True)
+    resume_transaction(
+        root, repair_instruction, "repair"
+    )
 
     print("BENOIT: deterministic syntax repair:", name)
     return True
 
 
 def repair(root, instruction, audit_result, tests):
-    if repair_simple_syntax(root, audit_result):
+    repair_instruction = (
+        instruction
+        + "\nBenoit: fix these findings without weakening tests:\n"
+        + json.dumps(
+            {"audit": audit_result, "tests": tests},
+            sort_keys=True
+        )[:12000]
+    )
+
+    recovered = resume_transaction(
+        root, repair_instruction, "repair"
+    )
+
+    if recovered is not None:
+        return recovered
+
+    if repair_simple_syntax(
+        root, audit_result, repair_instruction
+    ):
         return {"mode": "deterministic", "edited": 1}
 
-    make_programmer(generate)(root, instruction + "\nBenoit: fix these findings without weakening tests:\n"
-                              + json.dumps({"audit": audit_result, "tests": tests})[:12000])
+    return make_programmer(
+        generate, phase="repair"
+    )(root, repair_instruction)
+
 
 def build_adapters():
     from .project_runner import run

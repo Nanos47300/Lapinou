@@ -5,6 +5,7 @@ from .project_checkpoint import Checkpoint
 from .project_delivery_recovery import recover_delivery
 from .project_registry import get
 from .project_workspace import workspace, git
+from .project_programmer import transaction_path
 
 def execute(mission, *, programmer, auditor, repairer, runner, delivery,
             progress=None, registry_path=None, max_repairs=2):
@@ -73,6 +74,34 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
             programmer(root, instruction)
             checkpoint.data["programming_completed"] = True
             checkpoint.complete_step("programming")
+
+        transaction_path(root).unlink(missing_ok=True)
+
+        def complete_repair():
+            pending = checkpoint.data.get("pending_repair")
+
+            if pending is None:
+                return
+
+            report("repair", attempt=pending["attempt"])
+
+            repairer(
+                root,
+                instruction,
+                pending["audit"],
+                pending["tests"]
+            )
+
+            checkpoint.data["repair_attempt"] = pending["attempt"]
+            checkpoint.data.pop("pending_repair", None)
+            checkpoint.complete_step("repair")
+
+            transaction_path(root, "repair").unlink(missing_ok=True)
+
+        if checkpoint.data.get("pending_repair") is not None:
+            complete_repair()
+        else:
+            transaction_path(root, "repair").unlink(missing_ok=True)
 
         start_attempt = checkpoint.data.get("repair_attempt", 0)
 
@@ -149,10 +178,14 @@ def execute(mission, *, programmer, auditor, repairer, runner, delivery,
                 return finish({"status": "delivered_for_review", "id": mission_id,
                         "delivery": result, "attempt": attempt})
             if attempt < max_repairs:
-                report("repair", attempt=attempt + 1)
-                repairer(root, instruction, audit, tests)
-                checkpoint.data["repair_attempt"] = attempt + 1
-                checkpoint.complete_step("repair")
+                checkpoint.data["pending_repair"] = {
+                    "attempt": attempt + 1,
+                    "audit": audit,
+                    "tests": tests
+                }
+                checkpoint.save()
+
+                complete_repair()
         report("rejected")
         return finish({"status": "rejected", "id": mission_id,
                 "audit": audit, "tests": tests})
