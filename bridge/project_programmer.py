@@ -315,7 +315,8 @@ def make_programmer(generate, phase='programming'):
         if recovered is not None:
             return recovered
         sources = {}
-        budget = MAX_CONTEXT
+        from .ollama_probe import ATTEMPT
+        budget = (MAX_CONTEXT, 30000, 18000)[min(ATTEMPT.get(), 3) - 1]
         names = set(git(root, "ls-files", "-z").split("\x00") + git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\x00"))
         requested = set(re.findall(r"[A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|dart|html|css|md|ps1|kt|java)\b", instruction))
         inventory = {}
@@ -346,11 +347,15 @@ def make_programmer(generate, phase='programming'):
             if not name:
                 continue
             try:
+                # Reduce optional context only. Never truncate file contents.
+                explicit = name in requested or name.rsplit("/", 1)[-1] in requested
+                if ATTEMPT.get() > 1 and not explicit and name not in selected and name not in changed:
+                    continue
                 path = allowed(root, name)
                 if not path.is_file() or path.stat().st_size > MAX_FILE:
                     continue
                 value = path.read_text(encoding="utf-8")
-                if len(value) > budget:
+                if len(value) > budget and not (explicit and not sources):
                     continue
                 sources[name] = value
                 budget -= len(value)

@@ -162,19 +162,23 @@ class Continuity(unittest.TestCase):
         self.assertEqual(cached_review(root, "review", lambda _: negative), negative)
 
     @patch.object(ollama_probe, "publish_progress")
-    @patch("urllib.request.urlopen")
+    @patch("http.client.HTTPConnection")
     def test_progress(self, urlopen, progress):
-        urlopen.return_value = io.BytesIO(b'{"response":"a"}\n{"response":"b","done":true}\n')
+        response = urlopen.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.readline.side_effect = io.BytesIO(b'{"response":"a"}\n{"response":"b","done":true}\n').readline
         with patch.object(ollama_probe.time, "monotonic", side_effect=[1000, 1000, 1305, 1305]):
             result = ollama_probe.request("/api/generate", dict(stream=True, prompt="x"*45000))
         self.assertEqual(result["response"], "ab")
-        self.assertEqual(urlopen.call_args.kwargs["timeout"], 600)
+        self.assertEqual([x.args[0] for x in urlopen.return_value.sock.settimeout.call_args_list], [1230, 180])
         self.assertEqual(progress.call_args.args[-1], "stream_finished")
 
     @patch.object(ollama_probe, "publish_progress")
-    @patch("urllib.request.urlopen")
+    @patch("http.client.HTTPConnection")
     def test_truncated_stream(self, urlopen, progress):
-        urlopen.return_value = io.BytesIO(b'{"response":"incomplete"}\n')
+        response = urlopen.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.readline.side_effect = io.BytesIO(b'{"response":"incomplete"}\n').readline
         with self.assertRaises(RuntimeError):
             ollama_probe.request("/api/generate", dict(stream=True))
 

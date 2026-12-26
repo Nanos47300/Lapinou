@@ -25,7 +25,8 @@ def generate(prompt, *, output_format="json"):
             "stream": True,
             "format": output_format,
             "options": {
-                "num_ctx": 32768,
+                "num_ctx": next((n for n in (8192, 16384, 24576)
+                                 if len(prompt.encode("utf-8")) + limit + 512 <= n), 32768),
                 "num_predict": limit,
                 "temperature": 0 if output_format == REVIEW_SCHEMA else 0.1
             }

@@ -4,7 +4,10 @@ import os
 import time
 import tempfile
 from pathlib import Path
-import urllib.request
+import http.client
+from contextvars import ContextVar
+
+ATTEMPT = ContextVar('task_attempt', default=1)
 
 BASE = "http://127.0.0.1:11434"
 MODEL = "qwen2.5-coder:7b"
@@ -44,21 +47,31 @@ def publish_progress(fragments, characters, started, phase):
 
 def request(path, payload=None):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(BASE + path, data=data,
-                                 headers={"Content-Type": "application/json"})
-    # Per-read inactivity limit. A slow stream that makes progress can continue.
-    timeout = 300 if payload is None else min(900, 300 + len(payload.get("prompt", "")) // 150)
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        if payload is not None and payload.get("stream") is True:
+    streaming = bool(payload and payload.get("stream") is True)
+    size = len((payload or {}).get("prompt", ""))
+    first = min(1500, 480 + size // 60 + 120 * (ATTEMPT.get() - 1))
+    started = time.time()
+    fragments = characters = 0
+    if streaming:
+        publish_progress(0, 0, started, "waiting_first")
+    # Direct loopback, without proxies or redirects. CPU prompt evaluation
+    # precedes the headers on some Ollama versions and the first line on others.
+    conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=15)
+    try:
+        conn.request("GET" if data is None else "POST", path, data,
+                     {"Content-Type": "application/json"})
+        sock = conn.sock
+        sock.settimeout(first if data is not None else 15)
+        with conn.getresponse() as response:
+            if response.status != 200:
+                raise OSError("Local Ollama unavailable")
+            if not streaming:
+                return json.load(response)
             parts = []
-            started = time.time()
             last_update = 0
-            fragments = 0
-            characters = 0
-
-            publish_progress(0, 0, started, "stream_started")
-
-            for line in response:
+            for line in iter(lambda: response.readline(1000001), b""):
+                if len(line) > 1000000:
+                    raise ValueError("Oversized Ollama record")
                 if not line.strip():
                     continue
                 event = json.loads(line)
@@ -70,6 +83,8 @@ def request(path, payload=None):
                 parts.append(fragment)
 
                 if fragment:
+                    if not fragments:
+                        sock.settimeout(180)
                     fragments += 1
                     characters += len(fragment)
 
@@ -85,7 +100,13 @@ def request(path, payload=None):
                     )
                     return {**event, "response": "".join(parts)}
             raise RuntimeError("Incomplete Ollama stream")
-        return json.load(response)
+    except TimeoutError:
+        if streaming:
+            publish_progress(fragments, characters, started,
+                             "stream_stalled" if fragments else "first_timeout")
+        raise
+    finally:
+        conn.close()
 
 def main():
     models = {m["name"] for m in request("/api/tags")["models"]}

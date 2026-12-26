@@ -1,6 +1,7 @@
 """Persistent execution of decomposed missions."""
 
 import hashlib
+from .ollama_probe import ATTEMPT
 import subprocess
 import traceback
 from pathlib import Path
@@ -103,6 +104,7 @@ def execute_plan(
             summary=scheduler.summary()
         )
 
+        token = ATTEMPT.set(task["attempts"])
         try:
             result = execute_task(child)
 
@@ -118,6 +120,9 @@ def execute_plan(
             )
 
             continue
+
+        finally:
+            ATTEMPT.reset(token)
 
         status = result.get("status")
 
