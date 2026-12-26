@@ -1,4 +1,4 @@
-﻿$script:monitorFile = Join-Path $env:LOCALAPPDATA 'Lapinou\surveillance-projets.json'
+$script:monitorFile = Join-Path $env:LOCALAPPDATA 'Lapinou\surveillance-projets.json'
 $script:monitorLog = Join-Path $env:LOCALAPPDATA 'Lapinou\surveillance-projets.log'
 $script:monitored = @()
 $script:monitorStates = @{}
@@ -95,119 +95,209 @@ function Monitor-Button([string]$text,[int]$x,[int]$w){
     $script:dashboard.Controls.Add($b);return $b
 }
 function Show-MonitorError($err){[void][Windows.Forms.MessageBox]::Show([string]$err,'Lapinou')}
+$script:crew=[ordered]@{
+    Lapinou='Coordination'; Qwen='Programmation'; Louis='Audit'
+    Benoit='Correction'; Bubblewrap='Tests isoles'; Livreur='Livraison'
+}
+$script:stepNames=@{
+    project_preflight='Verification du projet'; planning='Planification'; workspace='Preparation du dossier'
+    task_execution='Preparation'; programming='Programmation'; audit='Audit du code'
+    testing='Tests isoles'; repair='Correction'; task_delivery='Commit local'
+    task_completed='Tache validee'; task_no_changes='Aucun changement'; task_rejected='Tache refusee'
+    integration='Integration locale'; plan_finished='Bilan des taches'; global_audit='Audit global'
+    global_testing='Tests globaux'; delivery='Livraison classique'; consolidated_delivery='Livraison groupee'
+    validated_local='Validation locale reussie'; validation_failed='Validation en echec'
+    partial='Mission partielle'; rejected='Refus'; no_changes='Aucun changement'; completed='Termine'
+    project_blocked='Mission bloquee'; blocked='Blocage'; failed='Echec'; retry_wait='Reprise programmee'
+    recovery_required='Intervention requise'; report_sending='Envoi du rapport'; report_sent='Rapport envoye'
+    report_pending='Rapport en attente'; generating='Generation'; executing='Execution'
+    louis_audit='Audit'; counter_audit='Contre-audit'; benoit_correction='Correction'
+    execution_returned='Fin du traitement'; technical_failure='Incident technique'; proposal_ready='Proposition locale'
+}
+function Read-AgentFile($name){
+    $path=Join-Path $env:LOCALAPPDATA ("Lapinou\bridge-test\"+$name+'.json')
+    try{
+        $stream=[IO.File]::Open($path,'Open','Read',[IO.FileShare]'ReadWrite,Delete')
+        try{
+            if($stream.Length -gt 1048576){return}
+            $reader=[IO.StreamReader]::new($stream)
+            try{$reader.ReadToEnd() | ConvertFrom-Json -ErrorAction Stop}finally{$reader.Dispose()}
+        }finally{$stream.Dispose()}
+    }catch{return}
+}
+function Format-AgentTime($stamp){
+    [DateTimeOffset]::FromUnixTimeMilliseconds([long]([double]$stamp*1000)).LocalDateTime.ToString('dd/MM HH:mm:ss')
+}
+function Format-AgentDuration($seconds){
+    $span=[TimeSpan]::FromSeconds([Math]::Max(0.0,[double]$seconds))
+    if($span.TotalSeconds -lt 1){return '< 1 s'}
+    '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($span.TotalHours),$span.Minutes,$span.Seconds
+}
+function Get-AgentStep($a){
+    $text=$script:stepNames[[string]$a.phase]
+    if(!$text){$text=([string]$a.phase).Replace('_',' ')}
+    if($a.task){$text+='  '+[char]0xB7+'  T'+[char]0xE2+'che '+$a.task+' (essai '+$a.attempt+')'}
+    if($a.total -gt 0){$text+='  '+[char]0xB7+'  '+$a.completed+'/'+$a.total}
+    $text
+}
+function Get-AgentView($b,$a,[bool]$alive,[double]$now){
+    $view=@{Live=$false;Name='';Detail='';Elapsed='';Event=$null;Percent=-1;Headline='Passerelle non confirmee'}
+    if(!$alive -or !$b){return $view}
+    $view.Headline=switch($b.phase){
+        'waiting' {'En attente de mission'}
+        'polling' {'Recherche de missions'}
+        'private_exchange' {'Verification des missions privees'}
+        'generating' {'Generation en cours'}
+        'report_delivery' {'Verification des rapports'}
+        'retrying' {'Passerelle en attente de reprise'}
+        'stopped' {'Passerelle arretee'}
+        default {'Etat inconnu'}
+    }
+    if($a -and $a.pid -eq $b.pid -and $a.mission_id -match '^(MISSION|TEST)-[0-9]{1,32}$' -and
+       $script:crew.Contains([string]$a.agent) -and $a.updated_at -le $now+2){
+        $view.Live=$a.active -eq $true -and $b.phase -in @('private_exchange','report_delivery','generating') -and $a.updated_at -ge $b.updated_at
+        if($view.Live -or (!$a.active -and $b.phase -eq 'waiting')){
+            $view.Event=$a
+            $view.Name=$a.agent
+            $view.Detail=Get-AgentStep $a
+            if($view.Live){
+                $view.Elapsed=Format-AgentDuration ($now-$a.updated_at)
+                $view.Headline=@($a.agent,$view.Detail,$view.Elapsed,$a.mission_id) -join ('  '+[char]0xB7+'  ')
+            }else{
+                $view.Headline='Dernier suivi  '+(Format-AgentTime $a.updated_at)+'  /  '+$a.agent+'  /  '+$view.Detail+'  /  '+$a.mission_id
+            }
+            if($a.total -gt 0 -and $a.completed -ge 0 -and $a.completed -le $a.total){
+                $view.Percent=[int][Math]::Floor(100.0*$a.completed/$a.total)
+            }
+        }
+    }
+    if(!$view.Live -and $now-$b.updated_at -gt [Math]::Max(120.0,30.0+[double]$b.retry_seconds)){
+        $view.Headline='Passerelle sans nouvelles depuis '+(Format-AgentDuration ($now-$b.updated_at))
+        $view.Event=$null;$view.Name='';$view.Percent=-1
+    }
+    return $view
+}
+function Update-AgentHistory($view){
+    $list=$script:historyList
+    if(!$list -or $list.IsDisposed){return}
+    $path=Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test\agent-history.json'
+    $key=([IO.File]::GetLastWriteTimeUtc($path).Ticks.ToString())+'|'+$view.Live
+    if($script:historyKey -eq $key){return}
+    $snapshot=Read-AgentFile 'agent-history'
+    if(!$snapshot){$script:historyNote.Text='Aucune trace disponible. Les prochaines activites apparaitront ici.';return}
+    $events=@($snapshot.events)
+    [array]::Reverse($events)
+    $list.BeginUpdate()
+    try{
+        $list.Items.Clear()
+        foreach($e in $events){
+            $end='-';$elapsed='-'
+            if($e.active){
+                if($null -ne $e.ended_at){
+                    $end=Format-AgentTime $e.ended_at
+                    $elapsed=Format-AgentDuration ($e.ended_at-$e.updated_at)
+                }elseif($view.Live -and $e.pid -eq $view.Event.pid -and $e.updated_at -eq $view.Event.updated_at){
+                    $end='En cours'
+                }else{$end='Fin inconnue'}
+            }
+            $row=[Windows.Forms.ListViewItem]::new((Format-AgentTime $e.updated_at))
+            foreach($value in @($end,$elapsed,$e.agent,$e.mission_id,(Get-AgentStep $e))){
+                $null=$row.SubItems.Add([string]$value)
+            }
+            $row.ToolTipText=$e.mission_id+' | '+$e.agent+' | '+(Get-AgentStep $e)
+            $null=$list.Items.Add($row)
+        }
+        $script:historyNote.Text="Heure locale  /  $($events.Count) evenements sur 300 conserves  /  Les plus recents en premier"
+        $script:historyKey=$key
+    }finally{$list.EndUpdate()}
+}
+function Open-AgentHistory {
+    if($script:historyWindow -and !$script:historyWindow.IsDisposed){
+        $script:historyWindow.WindowState='Normal';$script:historyWindow.Activate();return
+    }
+    $win=$script:historyWindow=[Windows.Forms.Form]::new()
+    $win.Text="Lapinou V$script:LapinouDisplayVersion - Historique des agents"
+    $win.StartPosition='CenterParent'
+    $win.ClientSize=[Drawing.Size]::new(990,480)
+    $win.MinimumSize=[Drawing.Size]::new(650,300)
+    $script:historyNote=New-DeskLabel $win '' 14 'Segoe UI Semibold'
+    $script:historyNote.SetBounds(14,8,960,30)
+    $script:historyNote.Anchor='Left,Right,Top'
+    $list=$script:historyList=[Windows.Forms.ListView]::new()
+    $list.SetBounds(14,46,962,420);$list.Anchor='Top,Bottom,Left,Right'
+    $list.View='Details';$list.FullRowSelect=$true;$list.ShowItemToolTips=$true
+    foreach($col in @(@('Debut',116),@('Fin',116),@('Duree',78),@('Agent',94),@('Mission',166),@('Etape / taches terminees',362))){
+        $null=$list.Columns.Add([string]$col[0],[int]$col[1])
+    }
+    $win.Controls.Add($list)
+    $script:historyKey=''
+    Apply-LapinouWindowTheme $win
+    Refresh-AgentDashboard
+    $win.Show($form)
+}
 function Refresh-AgentDashboard {
-    if (!$script:agentList -or $script:agentList.IsDisposed) {
-        return
+    $b=Read-AgentFile 'status'
+    $a=Read-AgentFile 'activity'
+    $alive=$false
+    if($b.pid -gt 0){
+        $proc=Get-Process -Id ([int]$b.pid) -ErrorAction SilentlyContinue
+        $alive=$proc -and $proc.ProcessName -eq 'pythonw'
     }
-
-    $root = Join-Path $env:LOCALAPPDATA 'Lapinou\bridge-test'
-    $a = $null
-    $b = $null
-    $p = $null
-
-    try {
-        $a = Get-Content "$root\activity.json" -Raw -ErrorAction Stop |
-            ConvertFrom-Json
-        $b = Get-Content "$root\status.json" -Raw -ErrorAction Stop |
-            ConvertFrom-Json
-    } catch {}
-
-    try {
-        $p = Get-Content "$root\ollama-progress.json" -Raw -ErrorAction Stop |
-            ConvertFrom-Json
-    } catch {}
-
-    $alive = $false
-
-    if ($b) {
-        $process = Get-Process -Id ([int]$b.pid) -ErrorAction SilentlyContinue
-        $alive = ($process -and $process.ProcessName -eq 'pythonw')
+    $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
+    $v=Get-AgentView $b $a $alive $now
+    $d=$script:desk
+    $d.LiveTitle.Text=$v.Headline
+    $d.Tips.SetToolTip($d.LiveTitle,$v.Headline)
+    $d.LiveTitle.ForeColor=if($v.Live){$d.Palette.OK}else{$d.Palette.Ink}
+    $d.LiveTrack.Visible=$v.Percent -ge 0
+    $d.LiveBar.Width=[int]($d.LiveTrack.ClientSize.Width*[Math]::Max(0,$v.Percent)/100)
+    $d.LiveBar.AccessibleName="Taches terminees : $($v.Percent) %"
+    foreach($name in $script:crew.Keys){
+        $label=$d.Crew[$name]
+        $working=$v.Live -and $name -eq $v.Name
+        $label.ForeColor=if($working){$d.Palette.OK}else{$d.Palette.Soft}
+        $label.BackColor=if($working){$d.Palette.Hover}else{$d.Palette.Panel}
+        $label.Text=if($working){[string][char]0x25CF+' '+$name}else{$name}
     }
-
-    $agents = @(
-        @('Lapinou','Coordination'),
-        @('Qwen','Programmation'),
-        @('Louis','Audit'),
-        @('Benoit','Correction'),
-        @('Bubblewrap','Tests isoles')
-    )
-
-    $script:agentList.BeginUpdate()
-
+    Update-AgentHistory $v
+    $list=$script:agentList
+    if(!$list -or $list.IsDisposed){return}
+    $fragments=''
+    if($v.Live -and $v.Name -in @('Qwen','Louis','Benoit')){
+        $p=Read-AgentFile 'ollama-progress'
+        if($p.pid -eq $a.pid -and $p.started_at -ge $a.updated_at){$fragments=' | '+$p.fragments+' fragments'}
+    }
+    $list.BeginUpdate()
     try {
-        $script:agentList.Items.Clear()
-
-        foreach ($agent in $agents) {
-            $name = $agent[0]
-            $state = 'En attente'
-            $detail = '-'
-            $duration = '-'
-            $mission = '-'
-
-            if (!$alive) {
-                $state = 'Non confirme'
-            } elseif ($a -and
-                      $a.pid -eq $b.pid -and
-                      (($b.phase -eq 'private_exchange' -and $a.updated_at -ge $b.updated_at) -or
-                       ($b.phase -eq 'waiting' -and $a.phase -in @('retry_wait','recovery_required','validated_local','partial','failed','validation_failed'))) -and
-                      $a.agent -eq $name) {
-
-                $mission = [string]$a.mission_id
-                $detail = [string]$a.phase
-                if ($a.task) {
-                    $detail += ' | ' + $a.task + ' | ' + $a.completed + '/' + $a.total + ' | essai ' + $a.attempt
-                }
-
-                $duration = [string][Math]::Max(
-                    0,
-                    [Math]::Floor(
-                        [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -
-                        [double]$a.updated_at
-                    )
-                ) + ' s'
-
-                if ($a.active) {
-                    $state = 'Phase en cours'
-                } else {
-                    $state = 'Inactif'
-                }
-
-                if ($a.phase -eq 'retry_wait') {
-                    $state = 'Reprise programmee'
-                }
-
-                if ($a.phase -eq 'recovery_required') {
-                    $state = 'Recuperation requise'
-                }
-
-                if ($p -and
-                    $p.pid -eq $a.pid -and
-                    $p.started_at -ge $a.updated_at -and
-                    $a.phase -in @('programming','audit','repair','planning','global_audit')) {
-
-                    $detail += ' | ' + $p.fragments + ' fragments'
+        $list.Items.Clear()
+        foreach($name in $script:crew.Keys){
+            $state=if($alive){'En attente'}else{'Non confirme'}
+            $detail=$mission=$duration='-'
+            if($name -eq $v.Name){
+                $mission=$a.mission_id
+                $detail=$v.Detail+$fragments
+                if($v.Live){
+                    $state='En cours'
+                    $duration=$v.Elapsed
+                }else{
+                    $state='Dernier evenement'
+                    if($a.phase -in @('retry_wait','recovery_required','report_pending')){$state=$v.Detail}
                 }
             }
-
-            $item = [Windows.Forms.ListViewItem]::new($name)
-            $null = $item.SubItems.Add($agent[1])
-            $null = $item.SubItems.Add($state)
-            $null = $item.SubItems.Add($mission)
-            $null = $item.SubItems.Add($detail)
-            $null = $item.SubItems.Add($duration)
-
-            $null = $script:agentList.Items.Add($item)
+            $row=[Windows.Forms.ListViewItem]::new($name)
+            foreach($value in @($script:crew[$name],$state,$mission,$detail,$duration)){
+                $null=$row.SubItems.Add([string]$value)
+            }
+            $row.ToolTipText=$name+' | '+$mission+' | '+$detail
+            $null=$list.Items.Add($row)
         }
-    } finally {
-        $script:agentList.EndUpdate()
-    }
+    }finally{$list.EndUpdate()}
 }
-
 function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.12 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
+    $script:dashboard.Text='Lapinou V4.12.1 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
@@ -252,14 +342,15 @@ function Open-LapinouDashboard {
     $script:agentList.SetBounds(18,490,964,190)
     $script:agentList.View = 'Details'
     $script:agentList.FullRowSelect = $true
+    $script:agentList.ShowItemToolTips = $true
 
     foreach ($col in @(
         @('Agent',100),
-        @('Fonction',140),
-        @('Etat',165),
-        @('Mission',190),
-        @('Activite',250),
-        @('Duree',100)
+        @('Fonction',110),
+        @('Etat',138),
+        @('Mission',165),
+        @('Activite',336),
+        @('Duree',82)
     )) {
         $null = $script:agentList.Columns.Add(
             [string]$col[0],[int]$col[1]
@@ -270,7 +361,7 @@ function Open-LapinouDashboard {
     Refresh-AgentDashboard
 
 $script:monitorTimer=New-Object Windows.Forms.Timer;$script:monitorTimer.Interval=10000
-    $script:monitorTimer.Add_Tick({try{Refresh-MonitorProjects;Refresh-AgentDashboard}catch{Write-MonitorLog $_.Exception.Message}})
+    $script:monitorTimer.Add_Tick({try{Refresh-MonitorProjects}catch{Write-MonitorLog $_.Exception.Message}})
     $script:dashboard.Add_FormClosed({if($script:monitorTimer){$script:monitorTimer.Stop();$script:monitorTimer.Dispose();$script:monitorTimer=$null};$script:dashboard=$null})
     Refresh-MonitorProjects;$script:monitorTimer.Start();Apply-LapinouWindowTheme $script:dashboard;$script:dashboard.Show($form)
 }

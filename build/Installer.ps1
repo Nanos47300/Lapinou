@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$Repair,[switch]$CheckOnly)
 $ErrorActionPreference='Stop'
 $payload='@@BUNDLE@@'
@@ -26,7 +26,7 @@ function Install-VersionedEngine([string]$base) {
         }
     } finally {$archive.Dispose();$stream.Dispose()}
     $manifest=[Text.Encoding]::UTF8.GetString($parts['manifest.json']).TrimStart([char]0xfeff) | ConvertFrom-Json
-    if($manifest.version -ne '4.12' -or $manifest.component -ne 'Lapinou-Moteur' -or $manifest.commit -cnotmatch '^[a-f0-9]{40}$'){throw 'Manifeste moteur incorrect'}
+    if($manifest.version -ne '4.12.1' -or $manifest.component -ne 'Lapinou-Moteur' -or $manifest.commit -cnotmatch '^[a-f0-9]{40}$'){throw 'Manifeste moteur incorrect'}
     $seen=@{}
     $digestTool=[Security.Cryptography.SHA256]::Create()
     try {
@@ -38,7 +38,7 @@ function Install-VersionedEngine([string]$base) {
             if($hash -ne $f.sha256 -or $parts[$key].Length -ne $f.bytes){throw "Module endommage : $key"}
         }
         if($seen.Count+1 -ne $parts.Count){throw 'Modules non declares'}
-        foreach($module in 'mailbox','private_worker','project_decomposed_engine','project_finalization','project_runner'){
+        foreach($module in 'mailbox','private_worker','agent_activity','project_decomposed_engine','project_finalization','project_runner'){
             if(!$seen.ContainsKey("bridge/$module.py")){throw "Module absent : $module"}
         }
         if(!$base){return}
@@ -46,7 +46,9 @@ function Install-VersionedEngine([string]$base) {
         Check-Path (Join-Path $base 'Moteur')
         Check-Path $versions
         $null=New-Item -ItemType Directory -Force -Path $versions
-        $target=Join-Path $versions ('4.12-'+$manifest.commit.Substring(0,12))
+        $target=Join-Path $versions ('4.12.1-'+$manifest.commit.Substring(0,12))
+        $script:installedEngine=$target
+        $script:installedRevision=$manifest.commit
         Check-Path $target
         if(Test-Path -LiteralPath $target){
             Check-Path (Join-Path $target 'bridge')
@@ -71,7 +73,7 @@ function Install-VersionedEngine([string]$base) {
         }
     } finally {$digestTool.Dispose()}
 }
-if($CheckOnly){Install-VersionedEngine '';Write-Output 'Lapinou 4.12 - contenu intact';return}
+if($CheckOnly){Install-VersionedEngine '';Write-Output 'Lapinou 4.12.1 - contenu intact';return}
 $prefix='Local\'
 $root=Join-Path $env:LOCALAPPDATA 'Lapinou'
 $startup=[Environment]::GetFolderPath('Startup')
@@ -169,7 +171,9 @@ function Trim-Managed {
         foreach($f in $old){if($f.FullName -ne $PSCommandPath){Check-Path $f.FullName;[IO.File]::Delete($f.FullName)}}
     }
 }
+# @@BRIDGE_UPDATE@@
 $install=Enter-Lock 'LapinouInstallation47'
+$bridgeLock=$bridgePlan=$null
 $ui=$panel=$null
 $backups=Join-Path $root 'Sauvegardes'
 $interface=Join-Path $root 'Lapinou-Interface.ps1'
@@ -184,6 +188,10 @@ try {
     Check-Path $root
     Check-Path $backups
     Install-VersionedEngine $root
+    if(!$env:LAPINOU_TEST_ID -and !$Repair){
+        $bridgeLock=Enter-Lock 'LapinouBascule412'
+        $bridgePlan=Get-BridgePlan $root $script:installedEngine $script:installedRevision
+    }
     $null=New-Item -ItemType Directory -Force -Path $stage,$backups,$startup,$desktop
     foreach($name in $names){
         $path=Join-Path $stage $name
@@ -205,7 +213,7 @@ try {
         $link.TargetPath=$launcher
         $link.WorkingDirectory=$root
         $link.Arguments=if($n -eq 'Demarrage.lnk'){'/auto'}else{''}
-        $link.Description='Lapinou 4.12'
+        $link.Description='Lapinou 4.12.1'
         $link.Save()
         $old=$ws.CreateShortcut($targets[$n])
         if($old.TargetPath -ne $launcher -or $old.Arguments -ne $link.Arguments){$linksOK=$false}
@@ -216,7 +224,11 @@ try {
     foreach($name in $names){
         if(!$same -or !(Test-Path -LiteralPath $targets[$name]) -or (Digest $targets[$name]) -ne (Digest (Join-Path $stage $name))){$same=$false;break}
     }
-    if($same -and $linksOK -and !$Repair){Write-Output 'Version intacte, aucune reinstallation.';return}
+    if($same -and $linksOK -and !$Repair){
+        if($bridgePlan){Switch-BridgeVersion $bridgePlan}
+        Write-Output 'Version intacte, aucune reinstallation.'
+        return
+    }
     $cs=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($bundle.'Lanceur.cs'))
     $exe=Join-Path $stage 'Lapinou.exe'
     Add-Type -TypeDefinition $cs -OutputAssembly $exe -OutputType WindowsApplication
@@ -236,7 +248,7 @@ try {
             if($n -like '*.ps1'){try{Check-Code $copy}catch{$validOld=$false}}
         }elseif($n -like '*.ps1' -and $n -notin @('Lapinou-Processus.ps1','Lapinou-Moteur.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1','Lapinou-Theme.ps1')){$validOld=$false}
     }
-    if($prior -and [IO.File]::ReadAllText($interface).Contains('Lapinou V4.12') -and !$same){$validOld=$false}
+    if($prior -and [IO.File]::ReadAllText($interface).Contains('Lapinou V4.12.1') -and !$same){$validOld=$false}
     foreach($n in $managed){
         Replace-File (Join-Path $stage $n) $targets[$n]
         $changed+=$n
@@ -244,8 +256,12 @@ try {
     Unlock $ui
     $ui=$null
     Start-UI $true
+    if($bridgePlan){
+        Switch-BridgeVersion $bridgePlan
+        Report 'Passerelle migree, premier cycle confirme.'
+    }
     $stopped=$false
-    Report 'V4.12 prete.'
+    Report 'V4.12.1 prete.'
     try {
         if($validOld){
             [IO.File]::WriteAllText((Join-Path $backup 'verified.json'),($hashes|ConvertTo-Json))
@@ -253,7 +269,8 @@ try {
         else{Rename-Item -LiteralPath $backup -NewName ('Recuperation-'+[IO.Path]::GetFileName($backup))}
         Trim-Managed
     }catch{Report ('Maintenance : '+$_.Exception.Message)}
-    Write-Output 'Interface V4.12 redemarree. Moteur installe en parallele, passerelle inchangee.'
+    Write-Output 'Interface V4.12.1 redemarree.'
+    if($bridgePlan){Write-Output 'Passerelle mise a jour. Premier cycle confirme.'}
 } catch {
     $reason=$_.Exception.Message
     Report $reason
@@ -272,6 +289,7 @@ try {
 } finally {
     Unlock $ui
     Unlock $panel
+    Unlock $bridgeLock
     Unlock $install
     if([IO.Directory]::Exists($stage)){
         foreach($n in $managed){[IO.File]::Delete((Join-Path $stage $n))}

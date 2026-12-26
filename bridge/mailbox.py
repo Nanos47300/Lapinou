@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from ollama_probe import request, MODEL
 import private_worker
+import agent_activity
 import delivery
 
 ROOT = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "Messagerie" / "Public"
@@ -64,6 +65,7 @@ def poll():
                 raise RuntimeError("Mission changed after processing")
         else:
             write_status("generating")
+            private_worker.activity(name, "generating", "public_test")
             result = request("/api/generate", {"model": MODEL, "stream": False,
                 "prompt": "Proposition de code fictif uniquement, en francais. " + instruction,
                 "options": {"num_ctx": 4096, "num_predict": 512, "temperature": 0.1}})
@@ -74,6 +76,7 @@ def poll():
             temp = cache.with_suffix(".tmp")
             temp.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
             temp.replace(cache)
+            private_worker.activity(name, "proposal_ready", "public_test")
         # Keep reports local until manually reviewed; public repo is not a trusted channel.
             logging.info("Report ready for review: %s", cache)
             if sys.stdout is not None:
@@ -103,6 +106,7 @@ def main():
                     poll()
                 except Exception as exc:
                     # Public test failures must not prevent private mission processing.
+                    agent_activity.close_on_failure()
                     logging.warning("Public mailbox failed: %s", type(exc).__name__)
                 write_status("report_delivery")
                 delivery.deliver_pending()
@@ -115,6 +119,7 @@ def main():
                 delay = 30
                 write_status("waiting", delay)
             except Exception as exc:
+                agent_activity.close_on_failure()
                 error = type(exc).__name__
                 if isinstance(exc, RuntimeError) and str(exc) in {"Unexpected branch or remote", "Local commits pending: inspect and push manually", "Exchange directory missing", "Unexpected remote", "Unexpected branch", "Exchange working tree not clean", "Unexpected pending commit", "Divergent exchange history", "SECURITY: Repository not private", "Incomplete response", "Mission changed after processing", "Report already exists"}:
                     error += ": " + str(exc)

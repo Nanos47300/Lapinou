@@ -32,9 +32,13 @@ jobs:
           (Split-Path $runtime) | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
           python -B tests/test_continuity412.py
           if ($LASTEXITCODE) { throw 'Echec des tests de continuite' }
+          python -B tests/test_agent_activity.py
+          if ($LASTEXITCODE) { throw 'Echec du suivi des agents' }
+          & .\tests\AgentDesk.ps1
+          & .\tests\BridgeUpdate.ps1
           python -B tests/Validation412.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise' }
-      - name: Installation, interface, reparation et retour automatique V4.12
+      - name: Installation, interface, reparation et retour automatique V4.12.1
         shell: powershell
         run: |
           $file = & .\build\Construire.ps1

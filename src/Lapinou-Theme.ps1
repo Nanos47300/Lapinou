@@ -1,4 +1,16 @@
 # Windows PowerShell 5.1. Presentation only, no polling or child processes.
+function Get-LapinouDisplayVersion {
+    # Use the same version marker as the updater, even in a secondary window.
+    $path=Join-Path $PSScriptRoot 'Lapinou-Interface.ps1'
+    if([IO.File]::Exists($path)){
+        $source=[IO.File]::ReadAllText($path)
+        if($source -match '(?m)^\s*\$form\.Text\s*=\s*["'']Lapinou V(\d+\.\d+(?:\.\d+){0,2})\b'){
+            return $Matches[1]
+        }
+    }
+    return '?'
+}
+$script:LapinouDisplayVersion=Get-LapinouDisplayVersion
 function New-DeskFont([float]$size,[string]$family='Segoe UI'){
     [Drawing.Font]::new($family,$size,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
 }
@@ -170,7 +182,7 @@ function Set-LapinouControlTheme($control,$p){
     if($control.IsDisposed){return}
     if($control -is [Windows.Forms.Form]){
         $control.BackColor=$p.Base;$control.ForeColor=$p.Ink
-        $control.Text=$control.Text -replace '(?i)^Lapinou(?: V?\d+\.\d+(?:\.\d+)?)?(?= -)','Lapinou V4.10'
+        $control.Text=$control.Text -replace '(?i)^Lapinou(?= -)',"Lapinou V$script:LapinouDisplayVersion"
     }elseif($control -is [Windows.Forms.Button]){
         $control.UseVisualStyleBackColor=$false
         $control.FlatStyle='Flat'
@@ -261,6 +273,11 @@ function Set-DeskMode([string]$mode){
     $d.Rule.BackColor=$p.Line
     $d.RailRule.BackColor=$p.Nav
     $d.Report.BackColor=$status.BackColor=$p.Panel
+    $d.Live.BackColor=$p.Panel
+    $d.LiveTrack.BackColor=$p.Line
+    $d.LiveBar.BackColor=$p.OK
+    $d.LiveTitle.ForeColor=$p.Ink
+    foreach($label in $d.Crew.Values){$label.ForeColor=$p.Soft;$label.BackColor=$p.Panel}
     $status.ForeColor=$p.Ink
     foreach($card in $d.Cards.Values){
         $card.Panel.BackColor=$p.Panel
@@ -364,13 +381,23 @@ function Resize-LapinouDesk {
         $col=$i%3
         $left=$col*($cell+$gap)
         $cw=if($col -eq 2){$w-$left}else{$cell}
-        $card.Panel.SetBounds($x+$left,94+([Math]::Floor($i/3)*94),$cw,82)
-        $card.Icon.SetBounds(14,9,26,26)
-        $card.Title.SetBounds(41,9,$cw-52,26)
-        $card.Dot.SetBounds(14,39,19,30)
-        $card.Value.SetBounds(35,37,$cw-40,33)
+        $card.Panel.SetBounds($x+$left,82+([Math]::Floor($i/3)*64),$cw,57)
+        $card.Icon.SetBounds(12,4,24,21)
+        $card.Title.SetBounds(37,4,$cw-44,21)
+        $card.Dot.SetBounds(12,26,19,27)
+        $card.Value.SetBounds(33,24,$cw-38,29)
     }
-    $d.Report.SetBounds($x,286,$w,$height-420)
+    $d.Live.SetBounds($x,212,$w,81)
+    $d.LiveTitle.SetBounds(12,5,$w-155,30)
+    $d.History.SetBounds($w-130,5,120,31)
+    $cw=[Math]::Floor(($w-20)/6)
+    $col=0
+    foreach($key in $script:crew.Keys){
+        $d.Crew[$key].SetBounds(10+$cw*$col,40,$cw-2,30)
+        $col++
+    }
+    $d.LiveTrack.SetBounds(0,77,$w,4)
+    $d.Report.SetBounds($x,302,$w,$height-436)
     $d.CheckedAt.SetBounds($w-232,13,214,32)
     $d.Rule.SetBounds(18,56,$w-36,1)
     foreach($box in $status,$d.Summary){$box.SetBounds(18,68,$w-36,$d.Report.Height-82)}
@@ -445,7 +472,7 @@ function Initialize-LapinouTheme {
     finally{$writer.Dispose();$png.Dispose()}
     $d.Brand=New-DeskLabel $d.Rail 'Lapinou' 27 'Segoe UI Semibold'
     $d.Brand.SetBounds(88,15,136,36)
-    $d.Version=New-DeskLabel $d.Rail 'VERSION  4.10' 11 'Segoe UI Semibold'
+    $d.Version=New-DeskLabel $d.Rail "VERSION  $script:LapinouDisplayVersion" 11 'Segoe UI Semibold'
     $d.Version.SetBounds(91,50,126,21)
     $d.Tools=New-DeskLabel $d.Rail 'ESPACE DE TRAVAIL' 12 'Segoe UI Semibold'
     $d.Tools.SetBounds(23,95,190,20)
@@ -500,7 +527,7 @@ function Initialize-LapinouTheme {
         $card=@{Model=$model;Panel=$panel
             Title=(New-DeskLabel $panel $labels[$i] 15 'Segoe UI Semibold')
             Icon=(New-DeskLabel $panel ([char]$icons[$i]) 16 'Segoe MDL2 Assets')
-            Value=(New-DeskLabel $panel '' 20 'Segoe UI Semibold')
+            Value=(New-DeskLabel $panel '' 17 'Segoe UI Semibold')
             Dot=(New-DeskLabel $panel ([char]0x25CF) 16)
         }
         if($model -eq $lightOllama){
@@ -510,6 +537,29 @@ function Initialize-LapinouTheme {
         $d.Cards[$model.Name]=$card
     }
 
+    $d.Live=[Windows.Forms.Panel]::new()
+    $form.Controls.Add($d.Live)
+    $d.LiveTitle=New-DeskLabel $d.Live 'Activite des agents' 14 'Segoe UI Semibold'
+    $d.Crew=@{}
+    foreach($key in $script:crew.Keys){
+        $label=New-DeskLabel $d.Live $key 14 'Segoe UI Semibold'
+        $label.TextAlign='MiddleCenter'
+        $label.Cursor='Hand'
+        $label.Add_Click({Open-LapinouDashboard})
+        $d.Crew[$key]=$label
+    }
+    $d.LiveTrack=[Windows.Forms.Panel]::new()
+    $d.LiveTrack.Visible=$false
+    $d.Live.Controls.Add($d.LiveTrack)
+    $d.LiveBar=[Windows.Forms.Panel]::new()
+    $d.LiveBar.SetBounds(0,0,0,4)
+    $d.LiveTrack.Controls.Add($d.LiveBar)
+    $d.History=New-DeskButton
+    Set-DeskButton $d.History 'Historique' 0 Mode
+    $d.History.TextAlign='MiddleCenter'
+    $d.History.Padding=[Windows.Forms.Padding]::Empty
+    $d.Live.Controls.Add($d.History)
+    $d.History.Add_Click({Open-AgentHistory})
     $d.Report=[Windows.Forms.Panel]::new()
     $form.Controls.Add($d.Report)
     $d.Simple=New-DeskButton
@@ -548,6 +598,8 @@ function Initialize-LapinouTheme {
     $d.Tips.ReshowDelay=100
     $d.Tips.AutoPopDelay=16000
     $d.Tips.ShowAlways=$true
+    $d.Tips.SetToolTip($d.History,'Horaires, missions et durees des 300 dernieres activites locales.')
+    foreach($key in $script:crew.Keys){$d.Tips.SetToolTip($d.Crew[$key],$script:crew[$key]+' | Ouvrir le suivi des agents')}
     $d.Tips.SetToolTip($projectsButton,([regex]::Unescape('Choisir un projet, ouvrir ses fichiers ou ex\u00e9cuter ses commandes.')))
     $d.Tips.SetToolTip($monitorButton,([regex]::Unescape('Consulter les contr\u00f4les des projets surveill\u00e9s et leurs journaux.')))
     $d.Tips.SetToolTip($flutterButton,([regex]::Unescape('Tester les changements dans une session Flutter sans publier de version.')))

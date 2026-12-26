@@ -6,6 +6,7 @@ import subprocess
 
 import spool
 import exchange
+from agent_activity import activity
 
 def remote_report(mission_id):
 
@@ -42,6 +43,7 @@ def deliver_pending():
 
     for path in spool.pending():
 
+        activity(path.stem, "report_sending", "report")
         try:
             report = spool.load(path)
             mission_id = report["mission_id"]
@@ -54,6 +56,7 @@ def deliver_pending():
                 raise RuntimeError("Remote report mismatch")
 
             path.unlink()
+            activity(mission_id, "report_sent", "report")
 
             results.append({
                 "mission_id": mission_id,
@@ -62,6 +65,7 @@ def deliver_pending():
 
         except Exception as error:
 
+            activity(path.stem, "report_pending", "report")
             results.append({
                 "mission_id": path.stem,
                 "status": "pending",

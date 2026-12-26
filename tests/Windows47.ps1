@@ -1,10 +1,10 @@
-﻿param([string]$Installer)
+param([string]$Installer)
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -ne 5){throw 'Windows PowerShell 5.1 requis.'}
 $repo=Split-Path $PSScriptRoot
 if(!$Installer){$Installer=& "$repo\build\Construire.ps1"}
 $Installer=(Resolve-Path $Installer).Path
-if([IO.Path]::GetFileName($Installer) -cne 'Lapinou-V4.12-Installation.ps1'){throw 'Nom incompatible avec Lapinou 4.12.'}
+if([IO.Path]::GetFileName($Installer) -cne 'Lapinou-V4.12.1-Installation.ps1'){throw 'Nom incompatible avec Lapinou 4.12.1.'}
 $id=[guid]::NewGuid().ToString('N')
 $temp=Join-Path $repo "Lapinou Test $id"
 $env:LAPINOU_TEST_ID=$id
@@ -60,7 +60,7 @@ try {
     Run $Installer '-CheckOnly'
     Run $Installer
     Assert (Running) 'Pas de signal de demarrage'
-    Assert (@(Get-ChildItem "$root\Moteur\Versions\4.12-*\bridge\project_decomposed_engine.py").Count -eq 1) 'Moteur absent'
+    Assert (@(Get-ChildItem "$root\Moteur\Versions\4.12.1-*\bridge\project_decomposed_engine.py").Count -eq 1) 'Moteur absent'
     $ui=Join-Path $root 'Lapinou-Interface.ps1'
     $original=Hash $ui
     $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut("$temp\Startup\Lapinou.lnk")

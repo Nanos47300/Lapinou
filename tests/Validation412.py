@@ -213,6 +213,16 @@ def rehearsal(temp, real):
             "Unexpected files")
     require(git("rev-parse", "HEAD") == base and not git("status", "--porcelain"), "Source changed")
     require("global_testing" in phases and "integration" in phases, "Missing telemetry")
+    history = temp / "Lapinou" / "bridge-test" / "agent-history.json"
+    events = json.loads(history.read_text(encoding="utf-8"))["events"]
+    require(events[-1]["phase"] == "validated_local" and
+            events[-1]["completed"] == events[-1]["total"] == 2, "Lost final count")
+    require(all(e.get("ended_at") is not None for e in events), "Unclosed stage")
+    require(any(e["agent"] == "Livreur" and e["phase"] == "task_delivery"
+                for e in events), "Missing local delivery")
+    require(any(e["agent"] == "Louis" and e["phase"] == "global_audit"
+                and "task" not in e and e["completed"] == 2 for e in events), "Missing audit")
+    print("PASS timeline, local delivery and global progress")
     print("PASS 2 tasks, saved plan, resume, local validation, checkout unchanged")
     if not real:
         require(audit_calls == {"batch": 1, "synthesis": 3}, "Unexpected audit calls")

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$Destination)
 
 $ErrorActionPreference = 'Stop'
@@ -53,7 +53,7 @@ try {
     )
 
     $manifest = [ordered]@{
-        version = '4.12'
+        version = '4.12.1'
         component = 'Lapinou-Moteur'
         commit = (git rev-parse HEAD)
         python = '3.12'
@@ -74,7 +74,7 @@ try {
     Get-ChildItem "$stage\bridge" -Directory -Filter '__pycache__' |
         Remove-Item -Recurse -Force
 
-    $zip = Join-Path $Destination 'Lapinou-V4.12-Moteur.zip'
+    $zip = Join-Path $Destination 'Lapinou-V4.12.1-Moteur.zip'
 
     Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 

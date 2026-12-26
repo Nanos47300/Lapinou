@@ -6,64 +6,8 @@ import exchange
 from mission_protocol import valid_id, authorized
 from ollama_probe import request, MODEL
 
-def activity(mission_id, phase, mission_type, **details):
-    # Telemetry must never interrupt a project mission.
-    try:
-        _write_activity(mission_id, phase, mission_type, **details)
-    except OSError:
-        return False
-    return True
+from agent_activity import activity
 
-
-def _write_activity(mission_id, phase, mission_type, **details):
-    import os
-    import time
-    import tempfile
-    root = Path(os.environ["LOCALAPPDATA"]) / "Lapinou" / "bridge-test"
-    root.mkdir(parents=True, exist_ok=True)
-    data = {"mission_id": mission_id, "phase": phase,
-            "mission_type": mission_type, "updated_at": time.time(),
-            "pid": os.getpid()}
-    for key in ("task", "attempt", "completed", "total"):
-        if key in details:
-            data[key] = details[key]
-    agents = {
-        "project_preflight": "Lapinou",
-        "workspace": "Lapinou",
-        "programming": "Qwen",
-        "audit": "Louis",
-        "testing": "Bubblewrap",
-        "repair": "Benoit",
-        "delivery": "Lapinou",
-        "planning": "Qwen",
-        "task_execution": "Lapinou",
-        "plan_finished": "Lapinou",
-        "global_audit": "Louis",
-        "global_testing": "Bubblewrap",
-        "consolidated_delivery": "Lapinou",
-        "integration": "Lapinou",
-        "retry_wait": "Lapinou",
-        "recovery_required": "Lapinou",
-        "completed": "Lapinou"
-    }
-
-    data["agent"] = agents.get(phase, "Lapinou")
-    data["active"] = phase in {
-        "project_preflight", "workspace", "programming",
-        "audit", "testing", "repair", "delivery",
-        "planning", "task_execution", "plan_finished",
-        "global_audit", "global_testing",
-        "consolidated_delivery", "integration", "task_delivery"
-    }
-
-    fd, name = tempfile.mkstemp(dir=root, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle)
-        os.replace(name, root / "activity.json")
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
 
 def tracked_execute(engine, mission):
     mission_id = mission["id"]
@@ -156,7 +100,7 @@ def run():
             pending = spool.ROOT / (mission_id + ".json")
             if pending.exists():
                 continue
-            activity(mission_id, "project_preflight", mission_type)
+            current = {}
             try:
                 # The worker is launched as a script; package imports need its parent.
                 parent = str(Path(__file__).resolve().parent.parent)
@@ -174,6 +118,7 @@ def run():
                     activity(mission_id, phase, mission_type)
                     continue
 
+                activity(mission_id, "project_preflight", mission_type)
                 from bridge.project_registry import get
                 get(mission.get("project"))
                 if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
@@ -189,8 +134,6 @@ def run():
                 adapters = build_adapters()
                 checkpoint = Checkpoint(mission)
 
-                current = {}
-
                 def progress(event):
                     stage = event["stage"]
                     if stage == "task_execution":
@@ -199,7 +142,9 @@ def run():
                                        completed=summary["completed"], total=summary["total"])
                     elif stage == "plan_finished":
                         current.clear()
-                    if current and stage in {"delivery", "completed", "no_changes", "rejected"}:
+                        summary = event["summary"]
+                        current.update(completed=summary["completed"], total=summary["total"])
+                    if "task" in current and stage in {"delivery", "completed", "no_changes", "rejected"}:
                         stage = "task_" + stage
                     activity(mission_id, stage, mission_type, **current)
 
@@ -262,7 +207,7 @@ def run():
                 activity(
                     mission_id,
                     report["status"] if mode == "decomposed" else "execution_returned",
-                    mission_type
+                    mission_type, **current
                 )
             except Exception as exc:
                 report = {"status": "blocked", "error_type": type(exc).__name__}
@@ -276,7 +221,7 @@ def run():
                      "function": frame.name}
                     for frame in traceback.extract_tb(exc.__traceback__)[-8:]
                 ]
-                activity(mission_id, "project_blocked", mission_type)
+                activity(mission_id, "project_blocked", mission_type, **current)
             if report.get("status") == "blocked":
                 try:
                     recovery = project_recovery.failure(
@@ -288,7 +233,7 @@ def run():
                         mission_id,
                         "recovery_required" if recovery["exhausted"]
                         else "retry_wait",
-                        mission_type
+                        mission_type, **current
                     )
                 except Exception as recovery_error:
                     print("RECOVERY ERROR:", type(recovery_error).__name__)
@@ -396,6 +341,7 @@ def run():
 
         print("Processing:", mission_id)
 
+        activity(mission_id, "generating", mission_type)
         result = request("/api/generate", {
             "model": MODEL,
             "stream": False,
@@ -423,7 +369,9 @@ def run():
             "response": response
         }
 
+        activity(mission_id, "report_sending", mission_type)
         exchange.send_report(mission_id, report)
+        activity(mission_id, "report_sent", mission_type)
         print("REPORT SENT:", mission_id)
 
 if __name__ == "__main__":

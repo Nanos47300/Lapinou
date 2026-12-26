@@ -1,0 +1,119 @@
+# Embedded by Construire.ps1. Only migrate the managed 4.12 launcher.
+# A new installation never creates a scheduled task or enables permissions.
+function Read-BridgeState($file){
+    if([IO.File]::Exists($file)){[IO.File]::ReadAllText($file) | ConvertFrom-Json}
+}
+function Get-BridgePlan($base,$engine,$revision){
+    $dir=Join-Path $base 'Moteur\Bascules'
+    if($env:LAPINOU_TEST_ID -or !(Test-Path -LiteralPath $dir)){return}
+    Check-Path $dir
+    $task=Get-ScheduledTask -TaskPath '\' -TaskName 'Lapinou-Passerelle'
+    $old=$task.Actions[0]
+    if($task.Actions.Count -ne 1 -or [IO.Path]::GetFileName($old.Execute) -ne 'pythonw.exe' -or
+       $old.Arguments -notmatch ('^-I -B "'+[regex]::Escape($dir)+'\\([a-f0-9]{32})\\demarrer412\.py"$')){
+        throw 'Passerelle personnalisee. Aucune bascule.'
+    }
+    $previous=Join-Path $dir $Matches[1]
+    Check-Path $previous
+    $boot=Read-BridgeState "$previous\boot.json"
+    if(!$boot -or [IO.File]::ReadAllText("$previous\active").Trim() -cne $boot.commit){
+        throw 'Activation precedente incomplete.'
+    }
+    if($boot.commit -ceq $revision){return}
+    $source=Join-Path $previous 'demarrer412.py'
+    Check-Path $source
+    if($boot.commit -cne 'b8bf36c537d3c98a46db99d974aaa843a40b8d82'){
+        throw 'Ce lanceur ne correspond pas a la passerelle 4.12 attendue.'
+    }
+    if($task.State -ne 'Running' -or (Get-Process -Id $boot.pid).Path -ne $old.Execute){
+        throw 'Passerelle inactive. La relancer avant la mise a jour.'
+    }
+    if(Get-ChildItem -LiteralPath $previous -Filter 'reprendre-*'){throw 'Consigne de reprise manuelle presente.'}
+    $folder=Join-Path $dir ([guid]::NewGuid().ToString('N'))
+    $null=New-Item -ItemType Directory -Path $folder
+    $entry=Join-Path $folder 'demarrer412.py'
+    # Preserve the local hold rules. Neither mission IDs nor credentials enter the release.
+    $bytes=[IO.File]::ReadAllBytes($source)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}finally{$sha.Dispose()}
+    if($digest -ne '9C0E84622EE532761D7125F6CF901163A64E54EBC4E16D391662C8D820F9DFF1'){throw 'Lanceur modifie.'}
+    $text=[Text.Encoding]::ASCII.GetString($bytes).Replace($boot.commit,$revision).Replace('4.12-b8bf36c537d3',(Split-Path $engine -Leaf))
+    [IO.File]::WriteAllText($entry,$text,[Text.Encoding]::ASCII)
+    $python=Join-Path (Split-Path $old.Execute) 'python.exe'
+    & $python -I -B $entry --check
+    if($LASTEXITCODE){throw 'Echec du controle des modules de la passerelle.'}
+    $next=New-ScheduledTaskAction -Execute $old.Execute -Argument ('-I -B "'+$entry+'"') -WorkingDirectory $engine
+    $backup=Join-Path $folder 'avant.xml'
+    Export-ScheduledTask -TaskPath '\' -TaskName 'Lapinou-Passerelle' | Set-Content -LiteralPath $backup -Encoding Unicode
+    if(!([xml][IO.File]::ReadAllText($backup)).Task.Actions.Exec.Command){throw 'Sauvegarde de la passerelle invalide.'}
+    return @{Old=$old;Next=$next;Folder=$folder;Boot=$boot;Revision=$revision;StateDir="$base\bridge-test";Previous=$previous}
+}
+
+function Stop-BridgeForUpdate {
+    Stop-ScheduledTask -TaskPath '\' -TaskName 'Lapinou-Passerelle'
+    for($i=0;$i -lt 40;$i++){
+        Start-Sleep -Milliseconds 500
+        if((Get-ScheduledTask -TaskPath '\' -TaskName 'Lapinou-Passerelle').State -eq 'Ready'){return}
+    }
+    throw 'Arret de la passerelle non confirme.'
+}
+
+function Switch-BridgeVersion($plan){
+    $taskName='Lapinou-Passerelle'
+    $deadline=(Get-Date).AddSeconds(90)
+    $pending=Join-Path $env:USERPROFILE 'Lapinou-Workspace\pending_reports'
+    do{
+        $s=Read-BridgeState "$($plan.StateDir)\status.json"
+        $a=Read-BridgeState "$($plan.StateDir)\activity.json"
+        $age=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$s.updated_at
+        if($a.active -and $a.pid -eq $s.pid -and $a.updated_at -ge $s.updated_at){throw 'Mission en cours. Reessayer apres la mission.'}
+        $idle=$s.pid -eq $plan.Boot.pid -and $s.phase -eq 'waiting' -and !$s.error -and
+              $s.retry_seconds -ge 25 -and $age -ge -1 -and $age -lt 9
+        if(!$idle){Start-Sleep -Milliseconds 500}
+    }until($idle -or (Get-Date) -ge $deadline)
+    if(!$idle){throw 'Passerelle occupee ou sans nouvelles.'}
+    if((Test-Path -LiteralPath $pending) -and (Get-ChildItem -LiteralPath $pending -Filter '*.json')){throw 'Rapports en attente.'}
+    if(Get-ChildItem -LiteralPath $plan.Previous -Filter 'reprendre-*'){throw 'Consigne de reprise modifiee.'}
+    $task=Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+    if($task.State -ne 'Running' -or $task.Actions.Count -ne 1 -or $task.Actions[0].Arguments -ne $plan.Old.Arguments -or
+       $task.Actions[0].Execute -ne $plan.Old.Execute -or $task.Actions[0].WorkingDirectory -ne $plan.Old.WorkingDirectory){
+        throw 'Passerelle modifiee pendant la preparation.'
+    }
+    $changed=$false
+    try {
+        Stop-BridgeForUpdate
+        $changed=$true
+        $null=Set-ScheduledTask -TaskPath '\' -TaskName $taskName -Action $plan.Next
+        Start-ScheduledTask -TaskPath '\' -TaskName $taskName
+        $limit=(Get-Date).AddSeconds(150)
+        do {
+            Start-Sleep -Seconds 1
+            $task=Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+            if($task.State -eq 'Ready'){throw 'Passerelle arretee au demarrage.'}
+            $boot=Read-BridgeState "$($plan.Folder)\boot.json"
+            $s=Read-BridgeState "$($plan.StateDir)\status.json"
+            if($boot -and $boot.pid -eq $s.pid -and $s.updated_at -ge $boot.at){
+                if($boot.commit -cne $plan.Revision -or $boot.projects -ne $plan.Boot.projects -or $boot.missions -ne $plan.Boot.missions){
+                    throw 'Configuration de passerelle inattendue.'
+                }
+                if($s.phase -eq 'retrying'){throw 'Echec du premier cycle de la passerelle.'}
+                if($s.phase -eq 'waiting' -and !$s.error -and $task.State -eq 'Running'){
+                    [IO.File]::WriteAllText("$($plan.Folder)\active.tmp",$plan.Revision)
+                    [IO.File]::Move("$($plan.Folder)\active.tmp","$($plan.Folder)\active")
+                    return
+                }
+            }
+        }while((Get-Date) -lt $limit)
+        throw 'Premier cycle de passerelle non confirme.'
+    }catch{
+        $reason=$_.Exception.Message
+        if($changed){
+            if((Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -ne 'Ready'){Stop-BridgeForUpdate}
+            $null=Set-ScheduledTask -TaskPath '\' -TaskName $taskName -Action $plan.Old
+        }
+        if((Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -eq 'Ready'){
+            Start-ScheduledTask -TaskPath '\' -TaskName $taskName
+        }
+        throw "Bascule interrompue. Retour a l'ancienne passerelle demande. $reason"
+    }
+}

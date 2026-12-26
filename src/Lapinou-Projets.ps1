@@ -52,7 +52,7 @@ function Save-Projects {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V4.10 - Gestion des projets"
+$window.Text = "Lapinou V$script:LapinouDisplayVersion - Gestion des projets"
 $window.ClientSize = [Drawing.Size]::new(860,480)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)

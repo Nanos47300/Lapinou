@@ -2,13 +2,13 @@
 param([switch]$Simulation,[ValidateRange(0,168)][int]$Heures=0)
 $ErrorActionPreference='Stop'
 if($Simulation -and $Heures){throw 'Le test de duree exige Qwen et Bubblewrap.'}
-$archive=Join-Path $PSScriptRoot 'Lapinou-V4.12-Moteur.zip'
+$archive=Join-Path $PSScriptRoot 'Lapinou-V4.12.1-Moteur.zip'
 $manifest=Get-Content (Join-Path $PSScriptRoot 'distribution.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-foreach($name in 'Lapinou-V4.12-Moteur.zip','Validation412.py','Lapinou-V4.12-Installation.ps1','Valider-412.ps1'){
+foreach($name in 'Lapinou-V4.12.1-Moteur.zip','Validation412.py','Lapinou-V4.12.1-Installation.ps1','Valider-412.ps1'){
     $entry=@($manifest.files | Where-Object {$_.name -ceq $name})
     if($entry.Count -ne 1 -or (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $name)).Hash -ne $entry[0].sha256){throw "Fichier incorrect : $name"}
 }
-& (Join-Path $PSScriptRoot 'Lapinou-V4.12-Installation.ps1') -CheckOnly
+& (Join-Path $PSScriptRoot 'Lapinou-V4.12.1-Installation.ps1') -CheckOnly
 $python=(Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 & $python -B -c "import sys;sys.exit(0 if sys.version_info[:2]==(3,12) else 1)"
 if($LASTEXITCODE){throw 'Python 3.12 requis.'}

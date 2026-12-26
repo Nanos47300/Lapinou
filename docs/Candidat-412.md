@@ -1,4 +1,4 @@
-# Lapinou V4.12 — validation avant publication
+# Lapinou V4.12.1 — validation avant publication
 
 Extraire l'archive dans un dossier court. Depuis PowerShell, dans ce dossier, lancer la validation sans installer ni modifier la passerelle.
 
@@ -12,8 +12,10 @@ Huit heures est une proposition pour un essai de nuit. Chaque cycle se termine a
 
 ## Installation et mise en service
 
-Le paramètre -CheckOnly de Lapinou-V4.12-Installation.ps1 vérifie le contenu sans installer. Sans ce paramètre, le script met à jour l'interface et dépose le moteur dans le dossier utilisateur Lapinou\Moteur\Versions, à côté des versions précédentes. Les fichiers de configuration, les missions et la tâche planifiée restent en place. Une version en conflit bloque l'installation.
+Dans la version 4.12, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.1, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.1-Installation.ps1 vérifie le contenu sans installer.
 
-La passerelle active conserve son chemin. Après validation, prévoir une bascule à vide avec sauvegarde de la tâche planifiée et vérification de son démarrage. Contrôler les anciennes missions en récupération avant de basculer, car un changement de moteur peut déclencher leur reprise. Le mode décomposé exige LAPINOU_DECOMPOSED_EXECUTION=1 dans l'environnement du nouveau processus. Les missions existantes conservent leur mode enregistré. La livraison consolidée distante est désactivée. Le mode classique conserve ses autorisations antérieures.
+L'installateur dépose le nouveau moteur à côté du précédent. Pour la passerelle 4.12 gérée, il vérifie le lanceur local, sauvegarde la tâche planifiée et attend une période d'inactivité. Il bascule le moteur après redémarrage de l'interface, puis vérifie le premier cycle avant de permettre la réception des missions. Une mission active ou un rapport en attente empêche la bascule. En cas d'échec du premier cycle, il rétablit l'action précédente et demande le redémarrage de la passerelle. Les missions en pause restent en pause. L'installation ne crée pas de tâche planifiée et n'active aucune autorisation de livraison supplémentaire.
+
+Le bandeau présente l'activité en cours chaque seconde. Cliquer sur un agent ouvre le suivi détaillé. **Historique** affiche les 300 derniers événements locaux depuis l'installation, avec les horaires en heure locale. Une fin inconnue indique une interruption sans heure de fin confirmée. La progression compte les tâches terminées. Les audits et les tests globaux peuvent continuer après la dernière tâche.
 
 La vérification des empreintes internes contrôle la cohérence du paquet. Pour la version publiée, contrôler aussi sa provenance GitHub avant exécution.

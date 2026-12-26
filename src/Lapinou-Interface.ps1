@@ -1,4 +1,4 @@
-﻿param([string]$ReadyEvent,[switch]$Smoke,[switch]$Background)
+param([string]$ReadyEvent,[switch]$Smoke,[switch]$Background)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\Lapinou-Processus.ps1"
 if($env:LAPINOU_TEST_ID -and $env:LOCALAPPDATA -notlike "*$env:LAPINOU_TEST_ID*"){throw "Profil de test invalide."}
@@ -28,7 +28,7 @@ if (!$acquired) {
 
 $form = New-Object Windows.Forms.Form
 if($Background){$form.ShowInTaskbar=$false;$form.Opacity=0}
-$form.Text = "Lapinou V4.12 - CMR47"
+$form.Text = "Lapinou V4.12.1 - CMR47"
 $form.StartPosition = "CenterScreen"
 
 $form.SuspendLayout()
@@ -238,7 +238,7 @@ function Update-LapinouRunner {
     $desk.RunnerStart.Enabled=$state -in 'Off','Failed'
     $desk.RunnerStart.Text=if($state -eq 'Failed'){'Relancer GitHub'}else{'Lancer GitHub'}
     $desk.RunnerStatus.AccessibleName=$desk.RunnerStatus.Text
-    $form.Text='Lapinou V4.12 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
+    $form.Text='Lapinou V4.12.1 - CMR47  |  '+$desk.RunnerStatus.Text+'  |  '+(Get-LapinouBridgeSummary)
     $tray.Text='Lapinou  |  '+$desk.RunnerStatus.Text
     $desk.RunnerState=$state
 }
@@ -273,7 +273,7 @@ function Refresh-Status {
 
     $lines = @(
         "Projet : CMR47"
-        "Version Lapinou : 4.12"
+        "Version Lapinou : 4.12.1"
         "Moteur Lapinou : $state"
         $script:desk.RunnerStatus.Text
         (Get-LapinouBridgeSummary)
@@ -493,7 +493,7 @@ $form.Controls.Add($reduce)
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Application
-$tray.Text = "Lapinou V4.12 - CMR47"
+$tray.Text = "Lapinou V4.12.1 - CMR47"
 $tray.Visible = !$env:LAPINOU_TEST_ID
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
@@ -1055,7 +1055,7 @@ $watchLogItem.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList ('"' + $script:watchLog + '"')
 })
-Write-LapinouWatchLog 'Interface V4.12 lancee.'
+Write-LapinouWatchLog 'Interface V4.12.1 lancee.'
 
 $flutterButton = New-Object Windows.Forms.Button
 $flutterButton.Add_Click({
@@ -1067,12 +1067,20 @@ $flutterButton.Add_Click({
 })
 $form.Controls.Add($flutterButton)
 
-# V4.12 : tableau de surveillance independant du gestionnaire de projets existant.
+# V4.12.1 : tableau de surveillance independant du gestionnaire de projets existant.
 . "$PSScriptRoot\Lapinou-Surveillance.ps1"
 # Signal interprocessus : une seconde invocation demande a la premiere de se montrer.
 $updateCloseEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,(Get-LapinouObjectName 'LapinouCloseForUpdate31'))
 . "$PSScriptRoot\Lapinou-Ollama.ps1"
 Initialize-LapinouTheme
+$script:agentTimer=[Windows.Forms.Timer]::new()
+$script:agentTimer.Interval=1000
+$script:agentTimer.Add_Tick({
+    try {Refresh-AgentDashboard}
+    catch {$script:desk.LiveTitle.Text='Suivi des agents momentanement indisponible'}
+})
+$form.Add_Disposed({$script:agentTimer.Stop();$script:agentTimer.Dispose()})
+if(!$env:LAPINOU_TEST_ID){$script:agentTimer.Start()}
 $script:desk.RunnerStart.Add_Click({Start-LapinouRunner})
 $script:desk.RunnerJobs.Add_Click({
     try {
@@ -1262,6 +1270,13 @@ $form.Add_Shown({
         $script:desk.Simple.PerformClick()
         if($status.Visible -or !$script:desk.Summary.Visible -or !$script:desk.Rows.Count){throw 'Synthese'}
         $form.Size=$form.MinimumSize
+        Refresh-AgentDashboard
+        if($script:desk.Crew.Count -ne 6 -or $script:desk.Live.Bounds.IntersectsWith($script:desk.Report.Bounds)){
+            throw 'Bandeau des agents incomplet'
+        }
+        $script:desk.History.PerformClick()
+        if(!$script:historyWindow.Visible){throw 'Historique indisponible'}
+        $script:historyWindow.Close()
         foreach($button in $script:desk.Buttons){
             if(!$script:desk.Tips.GetToolTip($button)){throw ('Aide absente : '+$button.Text)}
             if(!$button.Visible -or !$button.Parent.ClientRectangle.Contains($button.Bounds)){throw ('Hors cadre : '+$button.Text)}
@@ -1289,6 +1304,9 @@ $form.Add_Shown({
     if(!$env:LAPINOU_TEST_ID){Start-ManagedEngine}
 })
 if($Smoke -or $env:LAPINOU_TEST_ID){
+    if($form.Text -notmatch '^Lapinou V([0-9.]+) -' -or $script:desk.Version.Text -ne "VERSION  $($Matches[1])"){
+        throw 'Version du bandeau differente du titre.'
+    }
     $form.Opacity=0
     $form.ShowInTaskbar=$false
     $timer.Stop()

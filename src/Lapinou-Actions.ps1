@@ -20,7 +20,7 @@ if (!$gh) {
 }
 
 $window = New-Object Windows.Forms.Form
-$window.Text = "Lapinou V4.10 - GitHub Actions - $Repo"
+$window.Text = "Lapinou V$script:LapinouDisplayVersion - GitHub Actions - $Repo"
 $window.ClientSize = [Drawing.Size]::new(1080,620)
 $window.StartPosition = 'CenterScreen'
 $window.BackColor = [Drawing.Color]::FromArgb(24,27,34)
