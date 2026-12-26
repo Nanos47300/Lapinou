@@ -24,12 +24,12 @@ jobs:
       - name: Charger Ollama sur la boucle locale
         run: |
           set -eu
-          docker run -d --name ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.11.10
-          curl --retry 8 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:11434/api/version
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama@sha256:a5409cb903d30f9cd67e9f430dd336ddc9274e16fd78f75b675c42065991b4fd
+          curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 -fsS http://127.0.0.1:11434/api/version
       - name: Recuperer et verifier le modele Qwen local
         run: |
           set -eu
-          curl -fsS --max-time 600 http://127.0.0.1:11434/api/pull -d '{"model":"qwen2.5-coder:7b","stream":false}' | jq -e '.status == "success"'
+          curl --retry 2 --retry-all-errors --retry-delay 5 -fsS --max-time 600 http://127.0.0.1:11434/api/pull -d '{"model":"qwen2.5-coder:7b","stream":false}' | jq -e '.status == "success"'
           docker exec ollama ollama list
       - name: Executer deux taches et reprendre apres interruption
         run: |
