@@ -31,6 +31,10 @@ function Get-BridgePlan($base,$engine,$revision){
             $oldLeaf='4.12.1-dc106bdf7955'
             $expectedBoot='66EB08CAFCC6E0E36626C48E59C63C196F184CFBF8FE2ABEB6532E94766D2A60'
         }
+        '9a450c1d225083f081bac7dca3404e62ee4d24a3' {
+            $oldLeaf='4.12.2-9a450c1d2250'
+            $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
+        }
         default {throw 'Version precedente de la passerelle non reconnue.'}
     }
     if($task.State -ne 'Running' -or (Get-Process -Id $boot.pid).Path -ne $old.Execute){

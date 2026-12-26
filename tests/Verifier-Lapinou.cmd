@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Lapinou V4.12.2 - Essai isole, sans installation ni livraison.
+echo Lapinou V4.12.3 - Essai isole, sans installation ni livraison.
 echo Un depot temporaire sera utilise. Aucune mission existante ne sera reprise.
 echo Attendez que Qwen soit disponible. Le test peut prendre plusieurs minutes.
 echo.
