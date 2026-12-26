@@ -235,6 +235,100 @@ function Open-AgentHistory {
     Refresh-AgentDashboard
     $win.Show($form)
 }
+function Get-MissionNote([string]$id){
+    if($id -cnotmatch '^(MISSION|TEST)-[0-9]{1,32}$'){return}
+    $base=Join-Path $env:USERPROFILE 'Lapinou-Workspace'
+    $file=Join-Path $base ($id+'.lock')
+    if([IO.File]::Exists($file)){
+        try{
+            $handle=[IO.File]::Open($file,'Open','ReadWrite','ReadWrite')
+            try{$handle.Lock(0,1);$handle.Unlock(0,1)}finally{$handle.Dispose()}
+        }catch{return 'Mission verrouillee - lanceur local ou passerelle'}
+    }
+    if([IO.File]::Exists("$base\$id.resume")){return 'Demande de reprise en attente'}
+    if([IO.File]::Exists("$base\$id.result")){
+        $message=[IO.File]::ReadAllText("$base\$id.result")
+        if($message.StartsWith('Reprise refusee')){return $message}
+    }
+}
+function Show-MissionResume {
+    $base=Join-Path $env:USERPROFILE 'Lapinou-Workspace'
+    $exchange=Join-Path $env:USERPROFILE 'Lapinou-Exchange'
+    $dialog=[Windows.Forms.Form]::new()
+    $dialog.Text='Verifier et reprendre une mission'
+    $dialog.ClientSize=[Drawing.Size]::new(610,242)
+    $dialog.StartPosition='CenterParent'
+    $choices=[Windows.Forms.ComboBox]::new()
+    $choices.DropDownStyle='DropDownList';$choices.SetBounds(16,16,578,32)
+    $note=[Windows.Forms.Label]::new();$note.SetBounds(16,59,578,68)
+    $approve=[Windows.Forms.CheckBox]::new()
+    $approve.SetBounds(16,125,578,42)
+    $approve.Text='Autoriser le profil local CMR47 sur refonte-permissions-v2 (Node 22/24 sous Ubuntu et Bubblewrap, sans reseau). Profil conserve pour ce projet.'
+    $go=[Windows.Forms.Button]::new();$go.SetBounds(16,186,270,38);$go.Text='Verifier et reprendre'
+    $back=[Windows.Forms.Button]::new();$back.SetBounds(310,186,284,38);$back.Text='Fermer';$back.DialogResult='Cancel'
+    $dialog.Controls.AddRange(@($choices,$note,$approve,$go,$back))
+    $items=@{}
+    try{
+        foreach($file in @(Get-ChildItem -LiteralPath "$base\checkpoints" -Filter '*.json' -File -ErrorAction SilentlyContinue)){
+            $key=$file.BaseName
+            if($key -cnotmatch '^(MISSION|TEST)-[0-9]{1,32}$' -or
+                [IO.File]::Exists("$exchange\outbox\$key.json") -or
+                [IO.File]::Exists("$base\pending_reports\$key.json")){continue}
+            try{
+                $hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                $cp=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json
+                $m=[IO.File]::ReadAllText("$exchange\inbox\$key.json")|ConvertFrom-Json
+                if($cp.stage -ne 'recovery_required' -or $cp.technical_failures -lt 5 -or
+                    $m.id -cne $key -or $cp.mission_id -cne $key -or $m.type -ne 'project_development_v1'){continue}
+                $items[$key]=@{Project=$m.project;Error=$cp.error_type;Hash=$hash;Count=$cp.technical_failures}
+                $null=$choices.Items.Add($key)
+            }catch{continue}
+        }
+        if(!$choices.Items.Count){throw 'Aucune mission en pause sans rapport. Consulter aussi le journal des agents.'}
+        $choices.Add_SelectedIndexChanged({
+            $key=[string]$choices.SelectedItem
+            $item=$items[$key]
+            $note.Text="$($item.Project) - $($item.Error) - $($item.Count) incidents. Controle du depot, du modele et des tests avant toute reprise locale."
+            $approve.Checked=$false
+            $approve.Visible=($item.Project -ceq 'cmr47')
+            $lock=Get-MissionNote $key
+            if($lock){$note.Text+=" "+$lock}
+        })
+        $choices.SelectedIndex=0
+        $go.Add_Click({
+            try{
+                $key=[string]$choices.SelectedItem
+                $item=$items[$key]
+                $state=Read-AgentFile 'status'
+                $proc=Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue
+                if(!$proc -or $proc.ProcessName -ne 'pythonw' -or $state.phase -ne 'waiting' -or
+                   [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$state.updated_at -gt 120){throw 'Attendre que la passerelle soit disponible.'}
+                $lock=Get-MissionNote $key
+                if($lock -and !$lock.StartsWith('Reprise refusee')){throw $lock}
+                if($item.Project -ceq 'cmr47'){
+                    if(!$approve.Checked){throw 'Confirmer le profil de tests CMR47.'}
+                    $profileFile=Join-Path $env:LOCALAPPDATA 'Lapinou\cmr47-node-v2.json'
+                    $config='{"profile":"cmr47-node-v2","branch":"refonte-permissions-v2"}'
+                    if(![IO.File]::Exists($profileFile)){
+                        $writer=[IO.File]::Open($profileFile,'CreateNew','Write','None')
+                        try{$bytes=[Text.Encoding]::ASCII.GetBytes($config);$writer.Write($bytes,0,$bytes.Length)}finally{$writer.Dispose()}
+                    }
+                    if([IO.File]::ReadAllText($profileFile).Trim() -cne $config){throw 'Profil existant different. Aucun remplacement.'}
+                }
+                $temp=Join-Path $base ([guid]::NewGuid().ToString('N')+'.tmp')
+                try{
+                    [IO.File]::WriteAllText($temp,$item.Hash,[Text.Encoding]::ASCII)
+                    [IO.File]::Move($temp,"$base\$key.resume")
+                }finally{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}
+                $go.Enabled=$false
+                $note.Text='Demande enregistree pour '+$key+'. Suivre les controles dans la menagerie.'
+            }catch{$note.Text=$_.Exception.Message}
+        })
+        Apply-LapinouWindowTheme $dialog
+        [void]$dialog.ShowDialog($script:dashboard)
+    }finally{$dialog.Dispose()}
+}
+
 function Refresh-AgentDashboard {
     $b=Read-AgentFile 'status'
     $a=Read-AgentFile 'activity'
@@ -245,6 +339,10 @@ function Refresh-AgentDashboard {
     }
     $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
     $v=Get-AgentView $b $a $alive $now
+    if($v.Event -and $a.phase -eq 'recovery_required'){
+        $note=Get-MissionNote $a.mission_id
+        if($note){$v.Detail=$note;$v.Headline=$a.mission_id+' / '+$note}
+    }
     $d=$script:desk
     $d.LiveTitle.Text=$v.Headline
     $d.Tips.SetToolTip($d.LiveTitle,$v.Headline)
@@ -265,7 +363,16 @@ function Refresh-AgentDashboard {
     $fragments=''
     if($v.Live -and $v.Name -in @('Qwen','Louis','Benoit')){
         $p=Read-AgentFile 'ollama-progress'
-        if($p.pid -eq $a.pid -and $p.started_at -ge $a.updated_at){$fragments=' | '+$p.fragments+' fragments'}
+        if($p.pid -eq $a.pid -and $p.started_at -ge $a.updated_at){
+            $fragments=switch($p.phase){
+                'waiting_first' {' | Attente du premier fragment'}
+                'first_timeout' {' | Delai initial depasse'}
+                'stream_stalled' {' | Flux interrompu'}
+                'generating' {' | '+$p.fragments+' fragments'}
+                'stream_finished' {' | '+$p.fragments+' fragments recus'}
+                default {''}
+            }
+        }
     }
     $list.BeginUpdate()
     try {
@@ -297,7 +404,7 @@ function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.12.1 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
+    $script:dashboard.Text='Lapinou V4.12.2 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
@@ -333,7 +440,13 @@ function Open-LapinouDashboard {
     $log.Add_Click({try{if(!(Test-Path -LiteralPath $script:monitorLog)){Write-MonitorLog 'Journal initialise.'};Start-Process notepad.exe -ArgumentList ('"'+$script:monitorLog+'"')}catch{Show-MonitorError $_.Exception.Message}})
     $reload.Add_Click({try{Refresh-MonitorProjects}catch{Show-MonitorError $_.Exception.Message}})
         $agentTitle = New-Object Windows.Forms.Label
-    $agentTitle.SetBounds(18,455,964,30)
+    $agentTitle.SetBounds(18,455,476,30)
+    $resume=Monitor-Button 'Verifier et reprendre' 756 226
+    $resume.SetBounds(756,449,226,35)
+    $resume.Add_Click({try{Show-MissionResume}catch{Show-MonitorError $_.Exception.Message}})
+    $chat=Monitor-Button 'Discuter avec Qwen (F8)' 506 240
+    $chat.SetBounds(506,449,240,35)
+    $chat.Add_Click({Show-LapinouAi})
     $agentTitle.Text = 'MENAGERIE - ACTIVITE DES AGENTS'
     $agentTitle.Font = [Drawing.Font]::new('Segoe UI',14)
     $script:dashboard.Controls.Add($agentTitle)

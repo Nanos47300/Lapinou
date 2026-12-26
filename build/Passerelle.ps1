@@ -22,8 +22,16 @@ function Get-BridgePlan($base,$engine,$revision){
     if($boot.commit -ceq $revision){return}
     $source=Join-Path $previous 'demarrer412.py'
     Check-Path $source
-    if($boot.commit -cne 'b8bf36c537d3c98a46db99d974aaa843a40b8d82'){
-        throw 'Ce lanceur ne correspond pas a la passerelle 4.12 attendue.'
+    switch -CaseSensitive ($boot.commit){
+        'b8bf36c537d3c98a46db99d974aaa843a40b8d82' {
+            $oldLeaf='4.12-b8bf36c537d3'
+            $expectedBoot='9C0E84622EE532761D7125F6CF901163A64E54EBC4E16D391662C8D820F9DFF1'
+        }
+        'dc106bdf79552512f0861624155230bb4bb3b60b' {
+            $oldLeaf='4.12.1-dc106bdf7955'
+            $expectedBoot='66EB08CAFCC6E0E36626C48E59C63C196F184CFBF8FE2ABEB6532E94766D2A60'
+        }
+        default {throw 'Version precedente de la passerelle non reconnue.'}
     }
     if($task.State -ne 'Running' -or (Get-Process -Id $boot.pid).Path -ne $old.Execute){
         throw 'Passerelle inactive. La relancer avant la mise a jour.'
@@ -36,8 +44,8 @@ function Get-BridgePlan($base,$engine,$revision){
     $bytes=[IO.File]::ReadAllBytes($source)
     $sha=[Security.Cryptography.SHA256]::Create()
     try{$digest=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}finally{$sha.Dispose()}
-    if($digest -ne '9C0E84622EE532761D7125F6CF901163A64E54EBC4E16D391662C8D820F9DFF1'){throw 'Lanceur modifie.'}
-    $text=[Text.Encoding]::ASCII.GetString($bytes).Replace($boot.commit,$revision).Replace('4.12-b8bf36c537d3',(Split-Path $engine -Leaf))
+    if($digest -cne $expectedBoot){throw 'Lanceur modifie.'}
+    $text=[Text.Encoding]::ASCII.GetString($bytes).Replace($boot.commit,$revision).Replace($oldLeaf,(Split-Path $engine -Leaf))
     [IO.File]::WriteAllText($entry,$text,[Text.Encoding]::ASCII)
     $python=Join-Path (Split-Path $old.Execute) 'python.exe'
     & $python -I -B $entry --check

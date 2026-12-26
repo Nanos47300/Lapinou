@@ -29,6 +29,6 @@ $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Installer.ps1')).Repl
 $bridgeUpdate=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Passerelle.ps1')).Replace("`r`n","`n")
 $scriptText=$template.Replace('# @@BRIDGE_UPDATE@@',$bridgeUpdate).Replace('@@BUNDLE@@',$data).Replace('@@SHA256@@',$hash)
 $null=New-Item -ItemType Directory -Force -Path $Destination
-$file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.12.1-Installation.ps1'
+$file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.12.2-Installation.ps1'
 [IO.File]::WriteAllText($file,$scriptText,[Text.UTF8Encoding]::new($true))
 $file

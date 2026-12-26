@@ -26,7 +26,7 @@ function Install-VersionedEngine([string]$base) {
         }
     } finally {$archive.Dispose();$stream.Dispose()}
     $manifest=[Text.Encoding]::UTF8.GetString($parts['manifest.json']).TrimStart([char]0xfeff) | ConvertFrom-Json
-    if($manifest.version -ne '4.12.1' -or $manifest.component -ne 'Lapinou-Moteur' -or $manifest.commit -cnotmatch '^[a-f0-9]{40}$'){throw 'Manifeste moteur incorrect'}
+    if($manifest.version -ne '4.12.2' -or $manifest.component -ne 'Lapinou-Moteur' -or $manifest.commit -cnotmatch '^[a-f0-9]{40}$'){throw 'Manifeste moteur incorrect'}
     $seen=@{}
     $digestTool=[Security.Cryptography.SHA256]::Create()
     try {
@@ -38,7 +38,7 @@ function Install-VersionedEngine([string]$base) {
             if($hash -ne $f.sha256 -or $parts[$key].Length -ne $f.bytes){throw "Module endommage : $key"}
         }
         if($seen.Count+1 -ne $parts.Count){throw 'Modules non declares'}
-        foreach($module in 'mailbox','private_worker','agent_activity','project_decomposed_engine','project_finalization','project_runner'){
+        foreach($module in 'mailbox','private_worker','agent_activity','project_decomposed_engine','project_finalization','project_resume','project_node','project_runner'){
             if(!$seen.ContainsKey("bridge/$module.py")){throw "Module absent : $module"}
         }
         if(!$base){return}
@@ -46,7 +46,7 @@ function Install-VersionedEngine([string]$base) {
         Check-Path (Join-Path $base 'Moteur')
         Check-Path $versions
         $null=New-Item -ItemType Directory -Force -Path $versions
-        $target=Join-Path $versions ('4.12.1-'+$manifest.commit.Substring(0,12))
+        $target=Join-Path $versions ('4.12.2-'+$manifest.commit.Substring(0,12))
         $script:installedEngine=$target
         $script:installedRevision=$manifest.commit
         Check-Path $target
@@ -73,7 +73,7 @@ function Install-VersionedEngine([string]$base) {
         }
     } finally {$digestTool.Dispose()}
 }
-if($CheckOnly){Install-VersionedEngine '';Write-Output 'Lapinou 4.12.1 - contenu intact';return}
+if($CheckOnly){Install-VersionedEngine '';Write-Output 'Lapinou 4.12.2 - contenu intact';return}
 $prefix='Local\'
 $root=Join-Path $env:LOCALAPPDATA 'Lapinou'
 $startup=[Environment]::GetFolderPath('Startup')
@@ -213,7 +213,7 @@ try {
         $link.TargetPath=$launcher
         $link.WorkingDirectory=$root
         $link.Arguments=if($n -eq 'Demarrage.lnk'){'/auto'}else{''}
-        $link.Description='Lapinou 4.12.1'
+        $link.Description='Lapinou 4.12.2'
         $link.Save()
         $old=$ws.CreateShortcut($targets[$n])
         if($old.TargetPath -ne $launcher -or $old.Arguments -ne $link.Arguments){$linksOK=$false}
@@ -248,7 +248,7 @@ try {
             if($n -like '*.ps1'){try{Check-Code $copy}catch{$validOld=$false}}
         }elseif($n -like '*.ps1' -and $n -notin @('Lapinou-Processus.ps1','Lapinou-Moteur.ps1','Lapinou-Ollama.ps1','Lapinou-Surveillance.ps1','Lapinou-Theme.ps1')){$validOld=$false}
     }
-    if($prior -and [IO.File]::ReadAllText($interface).Contains('Lapinou V4.12.1') -and !$same){$validOld=$false}
+    if($prior -and [IO.File]::ReadAllText($interface).Contains('Lapinou V4.12.2') -and !$same){$validOld=$false}
     foreach($n in $managed){
         Replace-File (Join-Path $stage $n) $targets[$n]
         $changed+=$n
@@ -261,7 +261,7 @@ try {
         Report 'Passerelle migree, premier cycle confirme.'
     }
     $stopped=$false
-    Report 'V4.12.1 prete.'
+    Report 'V4.12.2 prete.'
     try {
         if($validOld){
             [IO.File]::WriteAllText((Join-Path $backup 'verified.json'),($hashes|ConvertTo-Json))
@@ -269,7 +269,7 @@ try {
         else{Rename-Item -LiteralPath $backup -NewName ('Recuperation-'+[IO.Path]::GetFileName($backup))}
         Trim-Managed
     }catch{Report ('Maintenance : '+$_.Exception.Message)}
-    Write-Output 'Interface V4.12.1 redemarree.'
+    Write-Output 'Interface V4.12.2 redemarree.'
     if($bridgePlan){Write-Output 'Passerelle mise a jour. Premier cycle confirme.'}
 } catch {
     $reason=$_.Exception.Message

@@ -24,6 +24,166 @@ def tracked_execute(engine, mission):
     else:
         activity(mission_id, "execution_returned", mission_type)
 
+def process_project(mission, pending, target):
+    import os
+    import spool
+    mission_id = mission["id"]
+    mission_type = mission["type"]
+    current = {}
+    try:
+        from bridge import project_recovery
+        from bridge import project_node, project_runner, project_resume
+        from bridge.project_checkpoint import Checkpoint
+        state = Checkpoint(mission).data
+        if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES:
+            if not project_resume.consume(mission, pending, target):
+                activity(mission_id, "recovery_required", mission_type)
+                return
+        if not project_recovery.ready(mission):
+            from bridge.project_checkpoint import Checkpoint
+            state = Checkpoint(mission).data
+            phase = (
+                "recovery_required"
+                if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES
+                else "retry_wait"
+            )
+            activity(mission_id, phase, mission_type)
+            return
+
+        activity(mission_id, "project_preflight", mission_type)
+        from bridge.project_registry import get
+        project = get(mission.get("project"))
+        if project.id == "cmr47":
+            if (not project_node.approved(project)
+                    or project_runner.profile(project) != project_node.PROFILE):
+                raise PermissionError("Local CMR47 test approval required")
+            project_node.ENABLED.set(True)
+        if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
+            raise PermissionError("Project execution not locally enabled")
+        # Fail closed until the real agent adapters and execution isolation
+        # have been installed and validated.
+        from bridge.project_adapters import build_adapters, generate
+        from bridge.project_engine import execute
+        from bridge.project_checkpoint import Checkpoint
+        from bridge.project_decomposed_engine import execute_decomposed
+        from bridge.project_finalization import finalize_mission
+
+        adapters = build_adapters()
+        checkpoint = Checkpoint(mission)
+
+        def progress(event):
+            stage = event["stage"]
+            if stage == "task_execution":
+                summary = event["summary"]
+                current.update(task=event["task"], attempt=event["attempt"],
+                               completed=summary["completed"], total=summary["total"])
+            elif stage == "plan_finished":
+                current.clear()
+                summary = event["summary"]
+                current.update(completed=summary["completed"], total=summary["total"])
+            if "task" in current and stage in {"delivery", "completed", "no_changes", "rejected"}:
+                stage = "task_" + stage
+            activity(mission_id, stage, mission_type, **current)
+
+        mode = checkpoint.data.get("dispatch_mode")
+
+        if mode is None:
+            legacy = (
+                "base" in checkpoint.data
+                or "programming_completed" in checkpoint.data
+                or "execution_mode" in checkpoint.data
+                or "final_report" in checkpoint.data
+            )
+
+            if "integration_origin" in checkpoint.data:
+                mode = "decomposed"
+            elif legacy:
+                mode = "classic"
+            elif os.environ.get(
+                "LAPINOU_DECOMPOSED_EXECUTION"
+            ) == "1":
+                mode = "decomposed"
+            else:
+                mode = "classic"
+
+            checkpoint.data["dispatch_mode"] = mode
+            checkpoint.save()
+
+        if mode == "classic":
+            if project_node.ENABLED.get():
+                raise PermissionError("Node profile requires local integration")
+            report = execute(
+                mission,
+                **adapters,
+                progress=progress
+            )
+
+        elif mode == "decomposed":
+            activity(
+                mission_id,
+                "planning",
+                mission_type
+            )
+
+            execute_decomposed(
+                mission,
+                generate=generate,
+                adapters=adapters,
+                progress=progress
+            )
+
+            report = finalize_mission(
+                mission,
+                runner=adapters["runner"],
+                progress=progress,
+                allow_delivery=False
+            )
+
+        else:
+            raise RuntimeError("Unknown dispatch mode")
+
+        activity(
+            mission_id,
+            report["status"] if mode == "decomposed" else "execution_returned",
+            mission_type, **current
+        )
+    except Exception as exc:
+        report = {"status": "blocked", "error_type": type(exc).__name__}
+        import subprocess
+        import traceback
+        if isinstance(exc, subprocess.CalledProcessError):
+            report["returncode"] = exc.returncode
+        # Record code locations only: never export command arguments or secrets.
+        report["failure_frames"] = [
+            {"file": Path(frame.filename).name, "line": frame.lineno,
+             "function": frame.name}
+            for frame in traceback.extract_tb(exc.__traceback__)[-8:]
+        ]
+        activity(mission_id, "project_blocked", mission_type, **current)
+    if report.get("status") == "blocked":
+        try:
+            recovery = project_recovery.failure(
+                mission,
+                report.get("error_type", "InfrastructureError"),
+                report.get("failure_frames", [])
+            )
+            activity(
+                mission_id,
+                "recovery_required" if recovery["exhausted"]
+                else "retry_wait",
+                mission_type, **current
+            )
+        except Exception as recovery_error:
+            print("RECOVERY ERROR:", type(recovery_error).__name__)
+
+        return
+
+    report["mission_id"] = mission_id
+    spool.enqueue(mission_id, report)
+    project_recovery.recovered(mission)
+    return
+
+
 def run():
     for path in exchange.receive():
         mission_id = path.stem
@@ -32,6 +192,7 @@ def run():
             continue
 
         target = exchange.ROOT / "outbox" / path.name
+        rearmed = False
 
         if target.exists():
             checkpoint_path = (
@@ -93,156 +254,19 @@ def run():
         mission_type = mission.get("type", "proposal")
 
         if mission_type == "project_development_v1":
-            import os
-            import sys
             import spool
 
             pending = spool.ROOT / (mission_id + ".json")
             if pending.exists():
                 continue
-            current = {}
-            try:
-                # The worker is launched as a script; package imports need its parent.
-                parent = str(Path(__file__).resolve().parent.parent)
-                if parent not in sys.path:
-                    sys.path.insert(0, parent)
-                from bridge import project_recovery
-                if not project_recovery.ready(mission):
-                    from bridge.project_checkpoint import Checkpoint
-                    state = Checkpoint(mission).data
-                    phase = (
-                        "recovery_required"
-                        if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES
-                        else "retry_wait"
-                    )
-                    activity(mission_id, phase, mission_type)
-                    continue
-
-                activity(mission_id, "project_preflight", mission_type)
-                from bridge.project_registry import get
-                get(mission.get("project"))
-                if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
-                    raise PermissionError("Project execution not locally enabled")
-                # Fail closed until the real agent adapters and execution isolation
-                # have been installed and validated.
-                from bridge.project_adapters import build_adapters, generate
-                from bridge.project_engine import execute
-                from bridge.project_checkpoint import Checkpoint
-                from bridge.project_decomposed_engine import execute_decomposed
-                from bridge.project_finalization import finalize_mission
-
-                adapters = build_adapters()
-                checkpoint = Checkpoint(mission)
-
-                def progress(event):
-                    stage = event["stage"]
-                    if stage == "task_execution":
-                        summary = event["summary"]
-                        current.update(task=event["task"], attempt=event["attempt"],
-                                       completed=summary["completed"], total=summary["total"])
-                    elif stage == "plan_finished":
-                        current.clear()
-                        summary = event["summary"]
-                        current.update(completed=summary["completed"], total=summary["total"])
-                    if "task" in current and stage in {"delivery", "completed", "no_changes", "rejected"}:
-                        stage = "task_" + stage
-                    activity(mission_id, stage, mission_type, **current)
-
-                mode = checkpoint.data.get("dispatch_mode")
-
-                if mode is None:
-                    legacy = (
-                        "base" in checkpoint.data
-                        or "programming_completed" in checkpoint.data
-                        or "execution_mode" in checkpoint.data
-                        or "technical_failures" in checkpoint.data
-                        or "final_report" in checkpoint.data
-                    )
-
-                    if "integration_origin" in checkpoint.data:
-                        mode = "decomposed"
-                    elif legacy:
-                        mode = "classic"
-                    elif os.environ.get(
-                        "LAPINOU_DECOMPOSED_EXECUTION"
-                    ) == "1":
-                        mode = "decomposed"
-                    else:
-                        mode = "classic"
-
-                    checkpoint.data["dispatch_mode"] = mode
-                    checkpoint.save()
-
-                if mode == "classic":
-                    report = execute(
-                        mission,
-                        **adapters,
-                        progress=progress
-                    )
-
-                elif mode == "decomposed":
-                    activity(
-                        mission_id,
-                        "planning",
-                        mission_type
-                    )
-
-                    execute_decomposed(
-                        mission,
-                        generate=generate,
-                        adapters=adapters,
-                        progress=progress
-                    )
-
-                    report = finalize_mission(
-                        mission,
-                        runner=adapters["runner"],
-                        progress=progress,
-                        allow_delivery=False
-                    )
-
-                else:
-                    raise RuntimeError("Unknown dispatch mode")
-
-                activity(
-                    mission_id,
-                    report["status"] if mode == "decomposed" else "execution_returned",
-                    mission_type, **current
-                )
-            except Exception as exc:
-                report = {"status": "blocked", "error_type": type(exc).__name__}
-                import subprocess
-                import traceback
-                if isinstance(exc, subprocess.CalledProcessError):
-                    report["returncode"] = exc.returncode
-                # Record code locations only: never export command arguments or secrets.
-                report["failure_frames"] = [
-                    {"file": Path(frame.filename).name, "line": frame.lineno,
-                     "function": frame.name}
-                    for frame in traceback.extract_tb(exc.__traceback__)[-8:]
-                ]
-                activity(mission_id, "project_blocked", mission_type, **current)
-            if report.get("status") == "blocked":
-                try:
-                    recovery = project_recovery.failure(
-                        mission,
-                        report.get("error_type", "InfrastructureError"),
-                        report.get("failure_frames", [])
-                    )
-                    activity(
-                        mission_id,
-                        "recovery_required" if recovery["exhausted"]
-                        else "retry_wait",
-                        mission_type, **current
-                    )
-                except Exception as recovery_error:
-                    print("RECOVERY ERROR:", type(recovery_error).__name__)
-
-                continue
-
-            report["mission_id"] = mission_id
-            spool.enqueue(mission_id, report)
-            project_recovery.recovered(mission)
+            import sys
+            parent = str(Path(__file__).resolve().parent.parent)
+            if parent not in sys.path:
+                sys.path.insert(0, parent)
+            from bridge.project_resume import exclusive
+            with exclusive(mission_id) as acquired:
+                if acquired and not pending.exists() and (rearmed or not target.exists()):
+                    process_project(mission, pending, target)
             continue
 
         if mission_type == "cmr47_inventory_v1":

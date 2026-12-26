@@ -32,7 +32,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $untracked.Count) {
         throw ('Modules Python non suivis : ' + ($untracked -join ', '))
     }
-    foreach ($required in 'mailbox','private_worker','project_decomposed_engine','project_finalization','project_scheduler','project_runner') {
+    foreach ($required in 'mailbox','private_worker','project_decomposed_engine','project_finalization','project_scheduler','project_resume','project_node','project_runner') {
         if ("bridge/$required.py" -notin $files) { throw "Module absent : $required" }
     }
     $dirty = @(git status --porcelain -- bridge)
@@ -53,7 +53,7 @@ try {
     )
 
     $manifest = [ordered]@{
-        version = '4.12.1'
+        version = '4.12.2'
         component = 'Lapinou-Moteur'
         commit = (git rev-parse HEAD)
         python = '3.12'
@@ -74,7 +74,7 @@ try {
     Get-ChildItem "$stage\bridge" -Directory -Filter '__pycache__' |
         Remove-Item -Recurse -Force
 
-    $zip = Join-Path $Destination 'Lapinou-V4.12.1-Moteur.zip'
+    $zip = Join-Path $Destination 'Lapinou-V4.12.2-Moteur.zip'
 
     Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 

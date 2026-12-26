@@ -21,7 +21,11 @@ def allowed(root, name):
     parts = path.relative_to(root).parts
     if any(p.startswith(".") or p.lower() in BLOCKED for p in parts):
         raise PermissionError("Protected path")
-    if path.suffix.lower() not in EXTENSIONS:
+    from .project_node import ENABLED, PATTERN
+    if ENABLED.get():
+        if not re.fullmatch(PATTERN, name) and name != "docs/permissions-v2-canon-et-reprise.md":
+            raise PermissionError("Outside approved CMR47 sources")
+    elif path.suffix.lower() not in EXTENSIONS:
         raise PermissionError("Unsupported source type")
     if any(word in path.name.lower() for word in ("secret", "credential", "password", "token", "private_key")):
         raise PermissionError("Protected file")
@@ -318,7 +322,7 @@ def make_programmer(generate, phase='programming'):
         from .ollama_probe import ATTEMPT
         budget = (MAX_CONTEXT, 30000, 18000)[min(ATTEMPT.get(), 3) - 1]
         names = set(git(root, "ls-files", "-z").split("\x00") + git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\x00"))
-        requested = set(re.findall(r"[A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|dart|html|css|md|ps1|kt|java)\b", instruction))
+        requested = set(re.findall(r"[A-Za-z0-9_./-]+\.(?:py|js|mjs|ts|tsx|jsx|dart|html|css|md|ps1|kt|java)\b", instruction))
         inventory = {}
         for name in sorted(filter(None, names)):
             try:

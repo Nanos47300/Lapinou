@@ -8,11 +8,30 @@ from .project_registry import CONFIG
 RUNNER_CONFIG = CONFIG.with_name('project-tests.json')
 PREFIX = ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/home', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp', '--setenv', 'PYTHONDONTWRITEBYTECODE', '1', '--setenv', 'CI', 'true']
 
-def run(root, project, config_path=None):
+def profile(project, config_path=None):
+    if project.id == "cmr47":
+        from .project_node import approved, PROFILE
+        if not approved(project):
+            raise PermissionError("Unexpected CMR47 project")
+        local = CONFIG.with_name("cmr47-node-v2.json")
+        if config_path is None and local.is_file() and not local.is_symlink():
+            if json.loads(local.read_text(encoding="utf-8-sig")) == PROFILE:
+                return PROFILE
     config_path = RUNNER_CONFIG if config_path is None else Path(config_path)
     if not config_path.is_file():
-        return {'passed': False, 'infrastructure_error': True, 'reason': 'Local test configuration missing'}
+        return None
     commands = json.loads(config_path.read_text(encoding='utf-8-sig')).get(project.id, [])
+    return commands
+
+
+def run(root, project, config_path=None):
+    commands = profile(project, config_path)
+    if project.id == "cmr47":
+        from . import project_node
+        if commands == project_node.PROFILE:
+            return project_node.run(root, project)
+        if project_node.ENABLED.get():
+            raise PermissionError("Node profile withdrawn")
     if not isinstance(commands, list) or not 1 <= len(commands) <= 10:
         return {'passed': False, 'infrastructure_error': True, 'reason': 'No valid local test commands'}
     for command in commands:
