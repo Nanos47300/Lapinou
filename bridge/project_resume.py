@@ -35,6 +35,62 @@ def exclusive(mid):
             project_node.ENABLED.reset(token)
 
 
+def replan_legacy(mission, state):
+    """Only retire an untouched, failed local plan under the existing resume lock."""
+    if not state.get("cmr_local") or "finalization_report" not in state:
+        return state
+    from .project_orchestrator import task_identifier
+    from .project_integration import current_commit
+    from .project_planner import summarize
+    def require(ok):
+        if not ok:
+            raise PermissionError("Requires manual review")
+
+    mid = mission["id"]
+    require(mission["project"] == "cmr47" and state["mission_id"] == mid
+            and state["stage"] == "recovery_required" and state["technical_failures"] == 5
+            and state["dispatch_mode"] == "decomposed" and "task_epoch" not in state
+            and not state.get("global_validation") and not state.get("delivery_proof"))
+    plan = state["task_plan"]
+    base = validate_commit(state["integration_origin"])
+    failed = [key for key, task in plan.items() if task["status"] == "failed"]
+    require(len(failed) == 1)
+    key = failed[0]
+    child_id = task_identifier(mid, key)
+    require(state["task_bases"] == {child_id: base})
+    for name, task in plan.items():
+        require("result" not in task and "last_result" not in task)
+        if name == key:
+            require(task["attempts"] == 3 and len(task["errors"]) == 3 and all(
+                e.startswith("TimeoutError ") and "ollama_probe.py:" in e
+                for e in task["errors"]))
+        else:
+            require(task["status"] == "blocked" and task["attempts"] == 0)
+    proof = dict(base=base, commit=base, local_only=True)
+    for field in ("consolidated_report", "integration_report", "finalization_report"):
+        report = state[field]
+        require(report["mission_id"] == mid and report["status"] == "failed"
+                and report["tasks"] == plan and report["summary"] == summarize(plan)
+                and report["total_attempts"] == 3)
+        if field != "consolidated_report":
+            require(report["integration"] == proof)
+    require(state["finalization_report"]["publication_blocked"] is True)
+    project = get(mission["project"])
+    require(project_node.approved(project) and current_commit(project.root, mid) == base)
+    child = cp.ROOT / (child_id + ".json")
+    if child.exists():
+        data = json.loads(child.read_text(encoding="utf-8-sig"))
+        require(data["mission_id"] == child_id and not any(k in data for k in
+                ("delivery_proof", "final_report", "programming_completed")))
+    # consume() archives the complete original bytes before persisting this copy.
+    fresh = state.copy()
+    for field in ("task_plan", "task_bases", "finalization_report", "integration_report",
+                  "consolidated_report", "cmr_local"):
+        del fresh[field]
+    fresh["task_epoch"] = os.urandom(16).hex()
+    return fresh
+
+
 def preflight(mission, state):
     if (state["stage"] != "recovery_required"
             or state.get("dispatch_mode") not in (None, "decomposed")
@@ -90,6 +146,7 @@ def consume(mission, pending, target):
         before = checkpoint.path.read_bytes()
         if (hashlib.sha256(before).hexdigest() != token or pending.exists() or target.exists()):
             raise PermissionError("Stale resume request")
+        checkpoint.data = replan_legacy(mission, checkpoint.data)
         base = preflight(mission, checkpoint.data)
         if checkpoint.path.read_bytes() != before or pending.exists() or target.exists():
             raise PermissionError("Concurrent change")

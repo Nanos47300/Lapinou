@@ -85,8 +85,10 @@ def execute_plan(
 
         identifier = task["id"]
 
+        epoch = checkpoint.data.get("task_epoch")
+        scope = mission["id"] if not epoch else mission["id"] + ":" + epoch
         child = {
-            "id": task_identifier(mission["id"], identifier),
+            "id": task_identifier(scope, identifier),
             "type": mission["type"],
             "project": mission["project"],
             "instruction": (
