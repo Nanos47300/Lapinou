@@ -137,7 +137,21 @@ def rehearsal(temp, real):
             if (root / "double.py").exists() or root.parent.name.startswith("FINAL-"):
                 code += "; from double import twice; assert twice(7)==14 and twice(-2)==-4"
             config.write_text(json.dumps({"test": [["/usr/bin/python3", "-c", code]]}))
-            result = runner.run(root, project, config)
+            if sys.platform == "linux":
+                # Ubuntu test driver only. Use the candidate's isolation policy
+                # directly, without the Windows wsl.exe / wslpath transport.
+                import subprocess
+                command, = json.loads(config.read_text())["test"]
+                assert command == ["/usr/bin/python3", "-c", code]
+                check = subprocess.run(
+                    ["/usr/bin/timeout", "--kill-after=5s", "300s", *runner.PREFIX,
+                     "--ro-bind", str(root), "/work", "--ro-bind", "/dev/null", "/work/.git",
+                     "--chdir", "/work", *command],
+                    stdin=subprocess.DEVNULL, capture_output=True, timeout=320)
+                result = dict(passed=check.returncode == 0,
+                              steps=[dict(exit_code=check.returncode)])
+            else:
+                result = runner.run(root, project, config)
             print("BUBBLEWRAP passed", result["passed"], "exit codes",
                   [s["exit_code"] for s in result.get("steps", [])], flush=True)
             return result

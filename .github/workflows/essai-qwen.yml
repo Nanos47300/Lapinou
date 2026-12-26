@@ -1,0 +1,39 @@
+name: Essai isole de Qwen 7B et Bubblewrap
+on:
+  push:
+    branches: [validation-qwen-4.12.2]
+permissions:
+  contents: read
+jobs:
+  reprise:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verifier le bac a sable Ubuntu
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp --clearenv /usr/bin/python3 -c 'import socket; assert not any(n != "lo" for _,n in socket.if_nameindex())'
+          py=$(find "$RUNNER_TOOL_CACHE/Python" -path '*/3.12.*/x64/bin/python3.12' -print -quit)
+          "$py" --version
+          echo "PYTHON312=$py" >> "$GITHUB_ENV"
+      - name: Charger Ollama sur la boucle locale
+        run: |
+          set -eu
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.11.10
+          curl --retry 8 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:11434/api/version
+      - name: Recuperer et verifier le modele Qwen local
+        run: |
+          set -eu
+          curl -fsS --max-time 600 http://127.0.0.1:11434/api/pull -d '{"model":"qwen2.5-coder:7b","stream":false}' | jq -e '.status == "success"'
+          docker exec ollama ollama list
+      - name: Executer deux taches et reprendre apres interruption
+        run: |
+          "$PYTHON312" -I -B -u tests/Validation412.py --real
+      - name: Arreter le modele ephemere
+        if: always()
+        run: docker rm -f ollama || true
