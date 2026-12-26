@@ -1,4 +1,10 @@
-# Lapinou V4.12.1 — validation avant publication
+# Lapinou V4.12.2 — validation avant publication
+
+## Essai avant publication
+
+Sur la branche de développement, le test Windows produit une archive de vérification distincte. Extraire tous les fichiers, puis ouvrir **Verifier-Lapinou.cmd**. Le choix 1 simule le modèle et les tests. Le choix 2 sollicite le modèle local et Ubuntu. Le choix 3 répète cet essai pendant huit heures. Le lanceur exige le lanceur Python Windows py et Python 3.12. Garder la fenêtre ouverte. Le journal reste dans le dossier extrait. L’essai utilise un dépôt temporaire et ne consulte aucune boîte de missions active. Il ne valide pas les suites Node de CMR47.
+
+## Distribution complète
 
 Extraire l'archive dans un dossier court. Depuis PowerShell, dans ce dossier, lancer la validation sans installer ni modifier la passerelle.
 
@@ -12,10 +18,18 @@ Huit heures est une proposition pour un essai de nuit. Chaque cycle se termine a
 
 ## Installation et mise en service
 
-Dans la version 4.12, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.1, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.1-Installation.ps1 vérifie le contenu sans installer.
+Après publication officielle, depuis la version 4.12 ou 4.12.1, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.2, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.2-Installation.ps1 vérifie le contenu sans installer.
 
-L'installateur dépose le nouveau moteur à côté du précédent. Pour la passerelle 4.12 gérée, il vérifie le lanceur local, sauvegarde la tâche planifiée et attend une période d'inactivité. Il bascule le moteur après redémarrage de l'interface, puis vérifie le premier cycle avant de permettre la réception des missions. Une mission active ou un rapport en attente empêche la bascule. En cas d'échec du premier cycle, il rétablit l'action précédente et demande le redémarrage de la passerelle. Les missions en pause restent en pause. L'installation ne crée pas de tâche planifiée et n'active aucune autorisation de livraison supplémentaire.
+L'installateur dépose le nouveau moteur à côté du précédent. Pour la passerelle gérée 4.12 ou 4.12.1, il vérifie le lanceur local, sauvegarde la tâche planifiée et attend une période d'inactivité. Il bascule le moteur après redémarrage de l'interface, puis vérifie le premier cycle avant de permettre la réception des missions. Une mission active ou un rapport en attente empêche la bascule. En cas d'échec du premier cycle, il rétablit l'action précédente et demande le redémarrage de la passerelle. Les missions en pause restent en pause. L'installation ne crée pas de tâche planifiée et n'active aucune autorisation de livraison supplémentaire.
 
 Le bandeau présente l'activité en cours chaque seconde. Cliquer sur un agent ouvre le suivi détaillé. **Historique** affiche les 300 derniers événements locaux depuis l'installation, avec les horaires en heure locale. Une fin inconnue indique une interruption sans heure de fin confirmée. La progression compte les tâches terminées. Les audits et les tests globaux peuvent continuer après la dernière tâche.
 
 La vérification des empreintes internes contrôle la cohérence du paquet. Pour la version publiée, contrôler aussi sa provenance GitHub avant exécution.
+
+## Utilisation de la version candidate
+
+La touche F8 et le bouton **Discuter avec Qwen** ouvrent la même fenêtre. Le modèle est choisi parmi les modèles GGUF locaux. La conversation reste en mémoire pendant la session. Le contexte reprend au maximum quatre échanges et 8 000 caractères. La commande **Effacer la conversation** permet de repartir de zéro. Les notes F9 enregistrées séparément restent disponibles.
+
+Dans la surveillance, **Vérifier et reprendre** demande une reprise explicite à la passerelle. Une demande expire au bout de cinq minutes avant prise en charge. La passerelle doit être disponible. Les rapports existants, les tâches terminales en échec et les anciennes missions classiques exigent une revue. Une sauvegarde précède la reprise. Un verrou exclut le traitement simultané par l’ancien lanceur. Sa dernière trace enregistrée ne prouve pas qu’un agent travaille encore.
+
+Le profil CMR47 est facultatif. Le confirmer dans la fenêtre de reprise crée le fichier local cmr47-node-v2.json dans le dossier Lapinou de LocalAppData. Pour le retirer, attendre la fin des travaux et retirer ce fichier. Les tests utilisent Node 22 ou 24 installé dans Ubuntu, ou l’archive Linux x64 officielle 24.24.0 déjà présente dans Outils/CMR47 après contrôle de son empreinte. Aucun téléchargement automatique. Seuls les fichiers nécessaires aux suites de permissions V2 sont montés en lecture seule sous Bubblewrap. Les quatre suites obligatoires doivent produire au moins 68 succès sans échec, annulation ni test ignoré. Les tests Python des autres projets restent indépendants.

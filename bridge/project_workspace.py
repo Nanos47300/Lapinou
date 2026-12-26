@@ -8,7 +8,7 @@ import re
 def git(root, *args):
     result = subprocess.run(
         ["git", "-C", str(root), *args], shell=False,
-        capture_output=True, text=True, timeout=120, check=True,
+        capture_output=True, text=True, encoding="utf-8", timeout=120, check=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
     return result.stdout.strip()

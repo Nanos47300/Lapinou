@@ -12,6 +12,10 @@ ATTEMPT = ContextVar('task_attempt', default=1)
 BASE = "http://127.0.0.1:11434"
 MODEL = "qwen2.5-coder:7b"
 
+class ModelResponseError(RuntimeError):
+    """Model output failure, separate from workspace and proof integrity errors."""
+
+
 def publish_progress(fragments, characters, started, phase):
     name = None
     try:
@@ -74,9 +78,14 @@ def request(path, payload=None):
                     raise ValueError("Oversized Ollama record")
                 if not line.strip():
                     continue
-                event = json.loads(line)
+                try:
+                    event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise ValueError()
+                except ValueError as exc:
+                    raise ModelResponseError("Invalid stream data") from exc
                 if event.get("error"):
-                    raise RuntimeError("Ollama stream error")
+                    raise ModelResponseError("Ollama stream error")
                 fragment = event.get("response", "")
                 if not isinstance(fragment, str) or characters + len(fragment) > 250000:
                     raise ValueError("Invalid or oversized Ollama stream")
@@ -99,7 +108,7 @@ def request(path, payload=None):
                         fragments, characters, started, "stream_finished"
                     )
                     return {**event, "response": "".join(parts)}
-            raise RuntimeError("Incomplete Ollama stream")
+            raise ModelResponseError("Incomplete Ollama stream")
     except TimeoutError:
         if streaming:
             publish_progress(fragments, characters, started,

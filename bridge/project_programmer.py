@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 import re
 from .project_workspace import source_path, git
+from .ollama_probe import ModelResponseError
 
 EXTENSIONS = {".py", ".js", ".ts", ".tsx", ".jsx", ".dart", ".html", ".css", ".md", ".ps1", ".kt", ".java"}
 BLOCKED = {".github", ".git", "secrets", "credentials", "node_modules", "vendor"}
@@ -417,6 +418,8 @@ def make_programmer(generate, phase='programming'):
                     invalidate_proposal(root, prompt, str(exc))
 
                     if generation_attempt == 2:
+                        if not isinstance(exc, PermissionError):
+                            raise ModelResponseError("Invalid edits") from exc
                         raise
 
                     print(
@@ -429,12 +432,12 @@ def make_programmer(generate, phase='programming'):
                 break
 
             if attempt == 3:
-                raise RuntimeError("Source recovery budget exhausted")
+                raise ModelResponseError("Source recovery budget exhausted")
 
             recovery_sources.update(missing)
 
             if len(recovery_sources) > 12:
-                raise RuntimeError("Too many recovery sources")
+                raise ModelResponseError("Too many recovery sources")
 
             recovered = {}
 
@@ -447,7 +450,7 @@ def make_programmer(generate, phase='programming'):
                 recovered[name] = path.read_text(encoding="utf-8")
 
             if sum(map(len, recovered.values())) > MAX_CONTEXT:
-                raise RuntimeError("Recovery requires task decomposition")
+                raise ModelResponseError("Recovery requires task decomposition")
 
             for name, value in sources.items():
                 if name in recovered:

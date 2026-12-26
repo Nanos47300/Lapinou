@@ -7,6 +7,8 @@ import traceback
 from pathlib import Path
 
 from .project_decomposition import ensure_plan
+from .project_audit_cache import InvalidAuditResponse
+from .ollama_probe import ModelResponseError
 
 
 MAX_TOTAL_ATTEMPTS = 48
@@ -110,6 +112,10 @@ def execute_plan(
 
             if not isinstance(result, dict):
                 raise ValueError("Invalid task result")
+
+        except (InvalidAuditResponse, ModelResponseError) as exc:
+            scheduler.fail(identifier, diagnostic(exc), retryable=False)
+            continue
 
         except (OSError, subprocess.SubprocessError) as exc:
 

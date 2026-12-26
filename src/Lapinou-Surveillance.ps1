@@ -251,6 +251,44 @@ function Get-MissionNote([string]$id){
         if($message.StartsWith('Reprise refusee')){return $message}
     }
 }
+function Get-LocalMissionTrace([string]$key){
+    if($key -cnotmatch '^(MISSION|TEST)-[0-9]{1,32}$'){return}
+    $dir=Join-Path $env:USERPROFILE 'Lapinou-Workspace\checkpoints'
+    try{
+        $file=Get-Item -LiteralPath "$dir\$key.json" -ErrorAction Stop
+        if($file.Length -gt 8388608){return}
+        $cp=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json
+        if($cp.mission_id -cne $key){return}
+        $label=Get-MissionNote $key
+        if(!$label -and $cp.finalization_report.status -and $script:stepNames.ContainsKey([string]$cp.finalization_report.status)){
+            $label=$script:stepNames[[string]$cp.finalization_report.status]
+        }
+        if(!$label){$label='Intervention requise'}
+        if($cp.error_type -cmatch '^[A-Za-z]{1,40}Error$'){$label+=' / incident precedent '+$cp.error_type}
+        $tasks=@($cp.task_plan.PSObject.Properties|Where-Object {$_.Name -cmatch '^[A-Za-z0-9_-]{1,40}$'})
+        if(!$tasks.Count -or $tasks.Count -gt 24){return $label}
+        $done=@($tasks|Where-Object {$_.Value.status -eq 'completed'}).Count
+        $label+=' / '+$done+'/'+$tasks.Count
+        $hash=[Security.Cryptography.SHA256]::Create()
+        $latest=[datetime]::MinValue
+        $line=''
+        try{
+            foreach($task in $tasks){
+                $bytes=[Text.Encoding]::UTF8.GetBytes($key+':'+$task.Name)
+                $code=[BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','').ToLowerInvariant().Substring(0,32)
+                $child=Get-Item -LiteralPath "$dir\TASK-$code.json" -ErrorAction SilentlyContinue
+                if(!$child -or $child.Length -gt 4194304 -or $child.LastWriteTime -le $latest){continue}
+                $data=[IO.File]::ReadAllText($child.FullName)|ConvertFrom-Json
+                if($data.mission_id -cne "TASK-$code" -or !$script:crew.Contains([string]$data.agent) -or
+                   !$script:stepNames.ContainsKey([string]$data.stage)){continue}
+                $latest=$child.LastWriteTime
+                $line=' / derniere trace '+$latest.ToString('HH:mm:ss')+' / '+$task.Name+' / '+$data.agent+' / '+$script:stepNames[[string]$data.stage]
+            }
+        }finally{$hash.Dispose()}
+        return $label+$line
+    }catch{return}
+}
+
 function Show-MissionResume {
     $base=Join-Path $env:USERPROFILE 'Lapinou-Workspace'
     $exchange=Join-Path $env:USERPROFILE 'Lapinou-Exchange'
@@ -340,12 +378,13 @@ function Refresh-AgentDashboard {
     $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
     $v=Get-AgentView $b $a $alive $now
     if($v.Event -and $a.phase -eq 'recovery_required'){
-        $note=Get-MissionNote $a.mission_id
+        $note=Get-LocalMissionTrace $a.mission_id
         if($note){$v.Detail=$note;$v.Headline=$a.mission_id+' / '+$note}
     }
     $d=$script:desk
     $d.LiveTitle.Text=$v.Headline
-    $d.Tips.SetToolTip($d.LiveTitle,$v.Headline)
+    $signal=if($v.Event){' | PID '+$a.pid+' | Signal '+(Format-AgentTime $a.updated_at)}else{''}
+    $d.Tips.SetToolTip($d.LiveTitle,($v.Headline+$signal))
     $d.LiveTitle.ForeColor=if($v.Live){$d.Palette.OK}else{$d.Palette.Ink}
     $d.LiveTrack.Visible=$v.Percent -ge 0
     $d.LiveBar.Width=[int]($d.LiveTrack.ClientSize.Width*[Math]::Max(0,$v.Percent)/100)
@@ -396,6 +435,7 @@ function Refresh-AgentDashboard {
                 $null=$row.SubItems.Add([string]$value)
             }
             $row.ToolTipText=$name+' | '+$mission+' | '+$detail
+            if($name -eq $v.Name){$row.ToolTipText+=$signal}
             $null=$list.Items.Add($row)
         }
     }finally{$list.EndUpdate()}

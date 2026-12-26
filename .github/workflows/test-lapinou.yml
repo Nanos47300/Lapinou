@@ -36,6 +36,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Echec du suivi des agents' }
           python -B tests/test_4122.py
           if ($LASTEXITCODE) { throw 'Echec des tests 4.12.2' }
+          & .\tests\LocalChat.ps1
           & .\tests\AgentDesk.ps1
           & .\tests\BridgeUpdate.ps1
           python -B tests/Validation412.py
@@ -43,8 +44,24 @@ jobs:
       - name: Installation, interface, reparation et retour automatique V4.12.2
         shell: powershell
         run: |
-          $file = & .\build\Construire.ps1
-          & .\tests\Windows47.ps1 -Installer $file
+          $bundle = & .\build\Construire-Distribution.ps1
+          Expand-Archive -LiteralPath $bundle -DestinationPath dist -Force
+          & .\dist\Valider-412.ps1 -Simulation
+          Expand-Archive -LiteralPath dist\Lapinou-V4.12.2-Moteur.zip -DestinationPath verification
+          $null = New-Item -ItemType Directory -Path verification\tests
+          Copy-Item dist\Validation412.py verification\tests
+          Copy-Item tests\Verifier-Lapinou.cmd verification
+          py -3.12 -I -B verification\tests\Validation412.py
+          if ($LASTEXITCODE) { throw 'Echec de la simulation autonome' }
+          & .\tests\Windows47.ps1 -Installer 'dist\Lapinou-V4.12.2-Installation.ps1'
+      - name: Conserver le kit de validation sans installateur
+        if: github.event_name == 'push' && github.ref == 'refs/heads/developpement-autonome-v4.12.2'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Lapinou-V4.12.2-Verification
+          path: verification/
+          if-no-files-found: error
+          retention-days: 14
   syntaxe:
     runs-on: windows-latest
     steps:

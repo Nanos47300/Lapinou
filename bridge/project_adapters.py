@@ -1,6 +1,6 @@
 """Project-specific agent adapters. Review is advisory, not a security sandbox."""
 import json
-from .ollama_probe import request, MODEL
+from .ollama_probe import request, MODEL, ModelResponseError
 from .project_programmer import (
     make_programmer, allowed,
     save_transaction, resume_transaction
@@ -33,18 +33,18 @@ def generate(prompt, *, output_format="json"):
         })
 
         if not result.get("done"):
-            raise RuntimeError("Incomplete model response")
+            raise ModelResponseError("Incomplete model response")
 
         if result.get("done_reason") == "length":
             continue
 
         response = result.get("response")
         if not isinstance(response, str) or not response.strip():
-            raise RuntimeError("Empty model response")
+            raise ModelResponseError("Empty model response")
 
         return response
 
-    raise RuntimeError("Model output budget exhausted")
+    raise ModelResponseError("Model output budget exhausted")
 
 
 def audit(root, instruction):

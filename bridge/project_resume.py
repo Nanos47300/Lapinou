@@ -1,5 +1,6 @@
 """One-shot local recovery of paused decomposed missions."""
 import hashlib
+import tempfile
 import json
 import os
 import time
@@ -80,8 +81,11 @@ def consume(mission, pending, target):
     try:
         # Only one consumer, holding exclusive(). An interrupted check never
         # leaves an authorization to retry later.
+        age = time.time() - marker.stat().st_mtime
         token = marker.read_text(encoding="ascii").strip()
         marker.unlink()
+        if not -2 <= age <= 300:
+            raise PermissionError("Stale resume request")
         checkpoint = cp.Checkpoint(mission)
         before = checkpoint.path.read_bytes()
         if (hashlib.sha256(before).hexdigest() != token or pending.exists() or target.exists()):
@@ -91,8 +95,11 @@ def consume(mission, pending, target):
             raise PermissionError("Concurrent change")
         folder = cp.ROOT.parent / "sauvegardes" / mid
         folder.mkdir(parents=True, exist_ok=True)
-        with (folder / ("resume-" + str(time.time_ns()) + ".json")).open("xb") as fp:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as fp:
             fp.write(before)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.replace(fp.name, folder / ("resume-" + str(time.time_ns()) + ".json"))
         state = checkpoint.data
         state.setdefault("manual_recovery", []).append({
             "at": time.time(), "previous_failures": state["technical_failures"],
@@ -100,8 +107,19 @@ def consume(mission, pending, target):
         checkpoint.update("retry_wait", dispatch_mode="decomposed", integration_origin=base,
                           technical_failures=0, retry_after=0, retry_seconds=0)
     except Exception as exc:
-        result.write_text("Reprise refusee. Controle en echec (" + type(exc).__name__ + ").",
-                          encoding="ascii")
+        # No command line, repository path or model output in UI diagnostics.
+        reasons = {
+            "Project not authorized locally": "projet non inscrit ou desactive",
+            "Requires manual review": "etat incomplet ou resultat existant, revue necessaire",
+            "Project not ready": "autorisation, depot ou modifications locales a verifier",
+            "Test profile missing": "profil de tests absent",
+            "Stale resume request": "demande expiree ou etat modifie",
+            "Baseline failed": "tests initiaux en echec",
+            "Model unavailable": "modele Qwen absent",
+            "Archive locale invalide.": "Node absent sous Ubuntu et archive locale indisponible",
+        }
+        reason = reasons.get(str(exc), type(exc).__name__)
+        result.write_text("Reprise refusee - " + reason, encoding="ascii")
         return False
     result.write_text("Controles valides. Reprise locale autorisee.", encoding="ascii")
     return True

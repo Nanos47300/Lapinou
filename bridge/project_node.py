@@ -1,6 +1,5 @@
 """Fixed, opt-in CMR47 test profile. No installation or network fallback."""
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -37,11 +36,9 @@ def linux():
     return [str(Path(os.environ['SystemRoot'])/'System32'/'wsl.exe'),'-d','Ubuntu','--exec']
 
 NODE_FILE='node-v24.24.0-linux-x64.tar.xz'
-NODE_URL='https://nodejs.org/download/release/v24.24.0/'+NODE_FILE
 NODE_SHA='e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17'
 CACHE=APP/'Outils'/'CMR47'
 SUB='backend/activation/'
-CANON='docs/permissions-v2-canon-et-reprise.md'
 MANDATORY={SUB+'permissions-v2-'+k+'.test.mjs' for k in REQUIRED}
 def wsl_path(p):
     r=hidden(linux()+['/usr/bin/wslpath','-a',str(p.resolve(strict=True))],
@@ -132,6 +129,12 @@ def run(root, project):
     with tempfile.TemporaryDirectory() as d:
         tree = Path(d) / "tree"
         names = stage(Path(root), tree)
+        # Keep every existing test in the task's base. New cases may be appended.
+        from .project_workspace import git
+        for name in MANDATORY:
+            before = git(root, "show", "HEAD:" + name)
+            if not before or not (tree / name).read_text(encoding="utf-8").strip().startswith(before):
+                return dict(passed=False, reason="Existing tests changed: " + name)
         node = node_runtime(PREFIX, Path(d))
         rc, output = isolated(PREFIX, node, ["--test", "--test-reporter=tap", *names], tree)
     passed, n = test_result(rc, output, 68)

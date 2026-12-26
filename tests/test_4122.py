@@ -1,5 +1,7 @@
 """Fault injection for the 4.12.2 desktop bridge. No live model or user files."""
 import hashlib
+import os
+from contextlib import nullcontext
 import json
 import sys
 import tempfile
@@ -124,6 +126,43 @@ class Candidate(unittest.TestCase):
         self.assertIn("--ro-bind", project_runner.PREFIX)
         with self.assertRaises(PermissionError):
             node.stage(self.root, self.root / "staging")
+
+    def test_register_then_resume(self):
+        from bridge import project_registry as registry
+        root = self.root
+        (root / ".git").mkdir()
+        config = root / "projects.json"
+        self.enterContext(patch.object(registry, "CONFIG", config))
+        self.enterContext(patch.dict(os.environ, LAPINOU_PROJECT_EXECUTION="1",
+                                     LAPINOU_DECOMPOSED_EXECUTION="1"))
+        self.marker.write_text(self.token)
+        self.assertFalse(self.consume())
+        self.assertEqual(cp.Checkpoint(self.mission).data, self.c.data)
+        remote = "https://github.com/example/demo.git"
+        config.write_text(json.dumps(dict(demo=dict(enabled=True, root=str(root),
+                                                    branch="dev", remote=remote))))
+        self.enterContext(patch.object(resume, "request", return_value={
+            "models": [{"name": ollama_probe.MODEL}]}))
+        self.enterContext(patch.object(project_runner, "profile", return_value=[["/usr/bin/python3"]]))
+        self.enterContext(patch.object(project_runner, "run", return_value={"passed": True}))
+        self.enterContext(patch.object(resume, "workspace", return_value=nullcontext(root)))
+        self.enterContext(patch.object(resume, "git", side_effect=[
+            remote, "", "", "a"*40, "a"*40, "a"*40, ""]))
+        self.marker.write_text(self.token)
+        self.assertTrue(self.consume())
+        self.assertEqual(cp.Checkpoint(self.mission).data["integration_origin"], "a" * 40)
+
+    def test_unrelated_task_survives_model_error(self):
+        from bridge.project_orchestrator import execute_plan
+        plan = [dict(id="one", instruction="first"), dict(id="two", instruction="second")]
+        def execute(task):
+            if "first" in task["instruction"]:
+                raise ollama_probe.ModelResponseError()
+            return dict(status="no_changes")
+        report = execute_plan(self.c, dict(self.mission, type="project_development_v1"),
+                              lambda _: json.dumps(dict(tasks=plan)), execute)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["summary"]["completed"], 1)
 
     def test_tap(self):
         report = "# tests 68\n# pass 68\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n"

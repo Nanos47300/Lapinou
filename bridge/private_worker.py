@@ -36,11 +36,13 @@ def process_project(mission, pending, target):
         from bridge.project_checkpoint import Checkpoint
         state = Checkpoint(mission).data
         if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES:
+            marker = project_resume.cp.ROOT.parent / (mission_id + ".resume")
+            if marker.is_file():
+                activity(mission_id, "project_preflight", mission_type)
             if not project_resume.consume(mission, pending, target):
                 activity(mission_id, "recovery_required", mission_type)
                 return
         if not project_recovery.ready(mission):
-            from bridge.project_checkpoint import Checkpoint
             state = Checkpoint(mission).data
             phase = (
                 "recovery_required"
@@ -60,11 +62,8 @@ def process_project(mission, pending, target):
             project_node.ENABLED.set(True)
         if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
             raise PermissionError("Project execution not locally enabled")
-        # Fail closed until the real agent adapters and execution isolation
-        # have been installed and validated.
         from bridge.project_adapters import build_adapters, generate
         from bridge.project_engine import execute
-        from bridge.project_checkpoint import Checkpoint
         from bridge.project_decomposed_engine import execute_decomposed
         from bridge.project_finalization import finalize_mission
 
