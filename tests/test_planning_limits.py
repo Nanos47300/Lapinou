@@ -30,8 +30,8 @@ class PlanningLimits(unittest.TestCase):
         self.check(self.tasks(12))
         self.check(self.tasks(13), "size_tasks")
         self.check([], "size_tasks")
-        self.check(self.tasks(8), fallback=True)
-        self.check(self.tasks(9), "size_tasks", True)
+        self.check(self.tasks(4), fallback=True)
+        self.check(self.tasks(5), "size_tasks", True)
 
     def test_instruction_limits(self):
         p = self.tasks(1)
@@ -49,7 +49,7 @@ class PlanningLimits(unittest.TestCase):
         self.check(p, "size_reason")
 
     def test_fallback_dependencies(self):
-        p = self.tasks(5)
+        p = self.tasks(4)
         p[1]["depends_on"] = ["0"]
         self.check(p, "chain", True)
 

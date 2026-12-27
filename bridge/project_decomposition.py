@@ -91,7 +91,7 @@ def check_work(plan, *, fallback=False):
 def _plan_once(instruction, generate, context, previous, *, fallback=False):
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError("Invalid mission instruction")
-    limit = 8 if fallback else 12
+    limit = 4 if fallback else 12
     guidance = ""
     if previous == "chain":
         guidance = (
@@ -110,13 +110,25 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
     if fallback:
         guidance += (
             "FINAL RECOVERY: start from the original mission, not the rejected order. "
-            "Group tightly coupled changes and their tests into 1 to 8 coherent tasks. "
+            "Group tightly coupled changes and their tests into 1 to 4 coherent tasks. "
             "Keep every requirement and restriction. Use [] for independent tasks. "
             "Keep real dependencies and explain them, including in short chains. "
             "Do not split into preliminary setup, implementation, and test-only steps. "
         )
     prompt = (
-        "You are a software project planner. Return only JSON with key tasks. "
+        "You are a software implementation planner, not a project manager. "
+        "Return only JSON with key tasks. "
+        "Prefer 2 to 4 coherent implementation packages. Reading and inspection belong inside implementation packages. Combine regression testing and documentation with related implementation. "
+        "A package includes reading relevant documentation, inspecting code, "
+        "implementing changes and adding associated tests. "
+        "Never turn these internal steps into separate tasks. "
+        "The runtime automatically handles audit, repair, isolated testing and delivery. "
+        "Every dependency must identify a concrete output consumed by the next task. "
+        "Example JSON: "
+        '{"tasks":[{"id":"A","instruction":"Implement input validation and its tests",'
+        '"depends_on":[]},{"id":"B","instruction":"Integrate validation into the service and test it",'
+        '"depends_on":["A"],"dependency_reason":"Validation API implemented by A"}]}. '
+
         f"Create 1 to {limit} short tasks. Each has id, instruction and depends_on (list of IDs). "
         "Use simple IDs like A, B. Keep instructions within 2000 characters and dependency reasons within 500 characters. "
         "Preserve all requirements and restrictions. The full mission accompanies every task. "
