@@ -122,7 +122,7 @@ def compact_serial_plan(plan):
         "Complete these related steps in order, preserving all "
         "original mission requirements and restrictions. "
         "Automatic audit, repair, testing and delivery remain mandatory. "
-        + "\\n".join(
+        + "\n".join(
             f"{i + 1}. {tasks[key]['instruction']}"
             for i, key in enumerate(ordered)
         )

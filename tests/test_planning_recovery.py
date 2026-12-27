@@ -93,7 +93,7 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(plan[1]["depends_on"], ["0"])
 
     def test_fallback_does_not_bypass_validation(self):
-        for bad, code in [(self.serial(9, "API"), "size_tasks"), 
+        for bad, code in [(self.serial(9, "API"), "size_tasks"),
                           (self.serial(2, "API"), "dependency"),
                           (self.serial(3, "API"), "dependency"),
                           (self.serial(1), "dependency"), (self.serial(1), "setup")]:

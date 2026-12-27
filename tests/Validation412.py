@@ -159,7 +159,7 @@ def rehearsal(temp, real):
                     if audit_calls["synthesis"] <= 2:
                         return '{"passed":true,"reason":null}'
                 return '{"passed":true,"reason":"fixture"}'
-            if prompt.startswith("You are a software project planner"):
+            if prompt.startswith("You are a software implementation planner"):
                 return json.dumps({"tasks": [dict(id="A", instruction="first"),
                                              dict(id="B", instruction="second", depends_on=["A"])]})
             if prompt.startswith("Select existing"):

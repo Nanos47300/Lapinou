@@ -35,7 +35,7 @@ try {
 
     $manifest = [ordered]@{
         product = 'Lapinou'
-        version = '4.12.7'
+        version = '4.12.8'
         platform = 'Windows'
         powershell = '5.1'
         python = '3.12'
@@ -46,7 +46,7 @@ try {
     $manifest | ConvertTo-Json -Depth 6 |
         Set-Content "$stage\distribution.json" -Encoding UTF8
 
-    $zip = Join-Path $Destination 'Lapinou-V4.12.7-Complete.zip'
+    $zip = Join-Path $Destination 'Lapinou-V4.12.8-Complete.zip'
 
     Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 

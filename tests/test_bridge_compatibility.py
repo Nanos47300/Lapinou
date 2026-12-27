@@ -11,7 +11,7 @@ class BridgeCompatibilityTests(unittest.TestCase):
             encoding="utf-8-sig"
         )
 
-        for version in ("4.12.5", "4.12.6"):
+        for version in ("4.12.5", "4.12.6", "4.12.7"):
             with self.subTest(version=version):
                 commit = subprocess.check_output(
                     ["git", "rev-list", "-n", "1", "v" + version],
