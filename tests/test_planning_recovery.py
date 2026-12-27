@@ -54,6 +54,149 @@ class PlanningRecovery(unittest.TestCase):
         path = self.root / "Lapinou" / "bridge-test" / "agent-history.json"
         return json.loads(path.read_text(encoding="utf-8"))["events"]
 
+    def serial(self, count=5, reason=None):
+        tasks = [dict(id=str(n), instruction=f"Edit module {n}",
+                      depends_on=[str(n-1)] if n else []) for n in range(count)]
+        if reason is not None:
+            for task in tasks[1:]:
+                task["dependency_reason"] = reason
+        return tasks
+
+    def reply(self, tasks):
+        return {"done": True, "response": json.dumps({"tasks": tasks})}
+
+    def test_short_artifact_and_vague_reasons(self):
+        for count in (5, 6):
+            for reason in ("API", "Type User", "Schéma", "Import de A"):
+                plan = self.serial(count, reason)
+                planner.check_work(plan)
+                self.assertEqual(plan[-1]["depends_on"], [str(count-2)])
+            for reason in (None, "  ", "The previous task must be completed first",
+                           "Il faut terminer la tâche précédente", "!!!"):
+                with self.assertRaisesRegex(ValueError, "Serial plan"):
+                    planner.check_work(self.serial(count, reason))
+        independent = self.serial()
+        independent[2]["depends_on"] = []
+        planner.check_work(independent)
+
+    def test_standalone_fallback_preserves_dependencies(self):
+        prompts = []
+        def generate(prompt):
+            prompts.append(prompt)
+            tasks = self.serial(2, "API") if len(prompts) == 4 else self.serial()
+            return self.reply(tasks)["response"]
+        plan = planner.create_plan(self.m["instruction"], generate)
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("artificial ordering", prompts[1])
+        self.assertIn("FINAL RECOVERY", prompts[3])
+        self.assertIn(self.m["instruction"], prompts[3])
+        self.assertEqual(plan[1]["depends_on"], ["0"])
+
+    def test_fallback_does_not_bypass_validation(self):
+        for bad, code in [(self.serial(5, "API"), "size"), (self.serial(2), "chain"),
+                          (self.serial(2, "API"), "dependency"),
+                          (self.serial(3, "API"), "dependency"),
+                          (self.serial(1), "dependency"), (self.serial(1), "setup")]:
+            if code == "dependency":
+                bad[0]["depends_on"] = [{1: "0", 2: "unknown", 3: "2"}[len(bad)]]
+            if code == "setup":
+                bad[0]["instruction"] = "git clone private"
+            with self.assertRaisesRegex(planner.PlanningError, code):
+                planner._plan_once("mission", lambda _: self.reply(bad)["response"],
+                                   {}, "chain", fallback=True)
+
+    def exhaust_chain(self):
+        self.send.return_value = self.reply(self.serial())
+        for attempt in range(1, 4):
+            state = self.retry()
+            self.assertEqual(state["planning_attempts"], attempt)
+            self.assertEqual(state["planning_issue"], "chain")
+            self.assertEqual(state["stage"], "retry_wait")
+            self.assertFalse(state["planning_exhausted"])
+            self.assertEqual(self.poll(), state)
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_worker_recovers_serial_plan_once(self):
+        self.exhaust_chain()
+        self.send.return_value = self.reply(self.serial(2, "Type User"))
+        with patch.object(engine, "execute", return_value={"status": "no_changes"}) as run, \
+             patch.object(engine, "current_commit", return_value="a" * 40), \
+             patch("spool.enqueue"):
+            state = self.retry()
+            self.assertTrue(state["planning_fallback_used"])
+            self.assertNotIn("planning_issue", state)
+            self.assertEqual(state["task_plan"]["1"]["depends_on"], ["0"])
+            self.assertEqual(state["task_plan"]["1"]["status"], "completed")
+            self.assertEqual(run.call_count, 2)
+            self.poll()
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual(self.send.call_count, 4)
+        self.assertIn("FINAL RECOVERY", self.send.call_args.args[1]["prompt"])
+        self.assertEqual([e["attempt"] for e in self.events() if e["phase"] == "planning"],
+                         [1, 2, 3, 4])
+
+    def test_failed_fallback_remains_bounded(self):
+        self.exhaust_chain()
+        self.send.return_value = self.reply(self.serial(2, "do the previous task first"))
+        state = self.retry()
+        self.assertEqual(state["stage"], "recovery_required")
+        self.assertTrue(state["planning_exhausted"])
+        self.assertEqual(state["planning_issue"], "chain")
+        self.assertNotIn("task_plan", state)
+        self.assertEqual(self.poll(), state)
+        self.assertEqual(self.send.call_count, 4)
+        self.assertNotIn("confidential", json.dumps(self.events()))
+
+    def test_interrupted_fallback_never_replayed(self):
+        self.exhaust_chain()
+        self.send.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.retry()
+        state = self.poll()
+        self.assertEqual(state["planning_issue"], "interrupted")
+        self.assertTrue(state["planning_fallback_used"])
+        self.assertEqual(state["stage"], "recovery_required")
+        self.assertEqual(self.poll(), state)
+        self.assertEqual(self.send.call_count, 4)
+
+    def test_legacy_chain_waits_for_checked_approval_and_archives_original(self):
+        checkpoint = cp.Checkpoint(self.m)
+        checkpoint.update("recovery_required", planning_attempts=3, planning_issue="chain",
+                          planning_exhausted=True, technical_failures=3, error_type="PlanningError")
+        before = checkpoint.path.read_bytes()
+        self.assertEqual(self.poll(), checkpoint.data)
+        self.send.assert_not_called()
+        marker = self.root / (self.m["id"] + ".resume")
+        marker.write_text(hashlib.sha256(before).hexdigest())
+        with patch.object(resume, "preflight", return_value="a" * 40) as verify, \
+             patch.object(engine, "execute", return_value={"status": "no_changes"}), \
+             patch.object(engine, "current_commit", return_value="a" * 40), \
+             patch("spool.enqueue"):
+            self.send.return_value = self.reply(self.serial(2, "API"))
+            state = self.poll()
+            verify.assert_called_once()
+            self.assertEqual(state["planning_attempts"], 3)
+            self.assertTrue(state["planning_fallback_used"])
+            self.assertEqual(state["integration_origin"], "a" * 40)
+            self.assertEqual(state["task_plan"]["0"]["status"], "completed")
+            self.assertEqual(state["history"][0], checkpoint.data["history"][0])
+            self.assertEqual(self.send.call_count, 1)
+            self.assertIn("FINAL RECOVERY", self.send.call_args.args[1]["prompt"])
+        backup, = (self.root / "sauvegardes" / self.m["id"]).glob("*.json")
+        self.assertEqual(backup.read_bytes(), before)
+        self.assertFalse(marker.exists())
+
+    def test_saved_plan_has_priority_over_chain_recovery(self):
+        checkpoint = cp.Checkpoint(self.m)
+        tasks = planner.validate_plan(self.serial(2))
+        tasks["0"].update(status="completed", attempts=1, result={"status": "no_changes"})
+        checkpoint.data.update(task_plan=tasks, planning_attempts=3, planning_issue="chain")
+        checkpoint.save()
+        scheduler = planner.ensure_plan(cp.Checkpoint(self.m), self.m["instruction"], self.send)
+        self.assertEqual(scheduler.tasks["0"], tasks["0"])
+        self.assertEqual(scheduler.next_task()["id"], "1")
+        self.send.assert_not_called()
+
     def test_bad_plan_capped_across_polls_and_restart(self):
         self.send.return_value = {"done": True, "response": '{"tasks":[]}'}
         for attempt in range(1, 4):

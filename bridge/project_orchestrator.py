@@ -49,7 +49,9 @@ def execute_plan(
     def planning(prompt):
         check_pause(mission["id"])
         if progress is not None:
-            progress("planning", attempt=checkpoint.data["planning_attempts"])
+            state = checkpoint.data
+            progress("planning", attempt=state["planning_attempts"] + int(
+                state.get("planning_fallback_used", False)))
         return generate(prompt)
 
     scheduler = ensure_plan(

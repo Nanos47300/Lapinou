@@ -15,6 +15,8 @@ function Get-Process($Id,$ErrorAction){[pscustomobject]@{ProcessName='pythonw'}}
 try {
     . "$PSScriptRoot\..\src\Lapinou-Theme.ps1"
     . "$PSScriptRoot\..\src\Lapinou-Surveillance.ps1"
+    $fallback=Get-AgentStep ([pscustomobject]@{phase='planning';attempt=4})
+    if($fallback -notlike '*secours unique*' -or $fallback -like '*4/3*'){throw 'Affichage du secours incorrect'}
     foreach($key in 'projectsButton','flutterButton','buildButton','repairButton','updateButton','reduce','contextButton','refresh','journal','start','restartButton','stopButton'){
         Set-Variable -Name $key -Value (New-DeskButton)
     }

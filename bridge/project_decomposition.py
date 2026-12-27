@@ -37,30 +37,80 @@ def _unique_pairs(pairs):
     return result
 
 
-def check_work(plan):
+# A short artifact name can be meaningful. A sentence that only restates the
+# order is not evidence that the successor needs an output of its predecessor.
+_ORDER_WORDS = frozenset("""
+a an the this that it is was are be must should need needs needed requires
+required because before after then next first second previous preceding prior
+step steps task tasks work done finish finished complete completed completion
+depends dependency on of to for from by as in and or with can cannot
+order sequence sequential logical necessary prerequisite dependencies
+only just same all always also simply following follows follow dependent
+ensure start begin do execute executed execution proceed continue
+finishing run running planned requirement
+mandatory essential
+wait waits waiting above below earlier later
+la le les un une des du de et est sont il elle ce cette ces pour par en
+avant apres après puis doit doivent faire faut terminer fini fin précédent
+précédente precedent precedente étape etape tâche tache ordre suite
+dépend depend dépendance necessaire nécessaire car
+seule seulement simple obligatoire simplement réaliser exécuter executer
+achever achevée achevee commencer suivant suivante suivantes suite
+fait faite effectuée effectuee terminée terminee travail dépendances
+""".split())
+
+
+def _explains_dependency(reason):
+    if not isinstance(reason, str):
+        return False
+    words = re.findall(r"[^\W\d_][\w.-]*", reason)
+    return any(word.casefold().strip(".-") not in _ORDER_WORDS
+               and (len(word.strip(".-")) >= 3 or (len(word) >= 2 and word.isupper()))
+               for word in words)
+
+
+def check_work(plan, *, fallback=False):
     tasks = validate_plan(plan)
     setup = r"^(?:git (?:clone|checkout|init|fetch|switch)\b|(?:create|prepare|initialize|set up|clone|checkout|check out|cr[eé]er|cloner|initialiser|pr[eé]parer)\b.{0,60}\b(?:repo(?:sitory)?|worktree|branch|branche|d[eé]p[oô]t)\b)"
     if any(re.match(setup, task["instruction"].strip(), re.I) for task in plan):
         raise ValueError("Remove Git setup tasks. The checkout already exists.")
+    requires_reasons = fallback
     if len(plan) >= 5:
         depth = {}
         def level(key):
             if key not in depth:
                 depth[key] = 1 + max((level(d) for d in tasks[key]["depends_on"]), default=0)
             return depth[key]
-        if max(map(level, tasks)) == len(tasks) and any(
-            not isinstance(t.get("dependency_reason"), str)
-            or len(t["dependency_reason"].strip()) < 12 for t in plan if t.get("depends_on")
-        ):
-            raise ValueError("Serial plan: split independent changes or explain each dependency.")
+        requires_reasons = max(map(level, tasks)) == len(tasks)
+    if requires_reasons and any(
+        not _explains_dependency(t.get("dependency_reason")) for t in plan if t.get("depends_on")
+    ):
+        raise ValueError("Serial plan: split independent changes or explain each dependency.")
 
 
-def _plan_once(instruction, generate, context, previous):
+def _plan_once(instruction, generate, context, previous, *, fallback=False):
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError("Invalid mission instruction")
+    limit = 4 if fallback else 6
+    guidance = ""
+    if previous == "chain":
+        guidance = (
+            "The last plan was a serial chain with missing or vague dependency reasons. "
+            "Remove only artificial ordering. For every dependent task name the output "
+            "it consumes in dependency_reason, e.g. 'Imports User from A'. "
+            "Never use 'do the previous task first'. "
+        )
+    if fallback:
+        guidance += (
+            "FINAL RECOVERY: start from the original mission, not the rejected order. "
+            "Group tightly coupled changes and their tests into 1 to 4 coherent tasks. "
+            "Keep every requirement and restriction. Use [] for independent tasks. "
+            "Keep real dependencies and explain them, including in short chains. "
+            "Do not split into preliminary setup, implementation, and test-only steps. "
+        )
     prompt = (
         "You are a software project planner. Return only JSON with key tasks. "
-        "Create 1 to 6 short tasks. Each has id, instruction and depends_on (list of IDs). "
+        f"Create 1 to {limit} short tasks. Each has id, instruction and depends_on (list of IDs). "
         "Use simple IDs like A, B. Keep instructions under 400 characters. "
         "Preserve all requirements and restrictions. The full mission accompanies every task. "
         "Group each source change with its tests. Keep independent work independent. "
@@ -68,7 +118,7 @@ def _plan_once(instruction, generate, context, previous):
         "For a necessary chain explain each dependency in dependency_reason. "
         "No commands or file writes. Include documentation where required. "
         "If a previous plan was rejected, fix the indicated problem. "
-        + json.dumps({"mission": instruction, "context": context or {},
+        + guidance + json.dumps({"mission": instruction, "context": context or {},
                       "previous_error": previous}, ensure_ascii=False)
     )
     try:
@@ -87,14 +137,14 @@ def _plan_once(instruction, generate, context, previous):
         if not isinstance(response, dict) or set(response) != {"tasks"}:
             raise PlanningError("format")
         plan = response["tasks"]
-        if not isinstance(plan, list) or not 1 <= len(plan) <= 6:
+        if not isinstance(plan, list) or not 1 <= len(plan) <= limit:
             raise PlanningError("size")
         for task in plan:
             if not isinstance(task, dict) or set(task) - {"id", "instruction", "depends_on", "dependency_reason"}:
                 raise PlanningError("format")
             if len(task.get("instruction", "")) > 400 or len(task.get("dependency_reason", "")) > 180:
                 raise PlanningError("size")
-        check_work(plan)
+        check_work(plan, fallback=fallback)
     except (ValueError, KeyError, TypeError) as exc:
         reason = {"Remove Git setup tasks. The checkout already exists.": "setup",
                   "Serial plan: split independent changes or explain each dependency.": "chain",
@@ -111,7 +161,21 @@ def create_plan(instruction, generate, context=None):
             return _plan_once(instruction, generate, context, previous)
         except PlanningError as exc:
             previous = str(exc)
+    if previous == "chain":
+        return _plan_once(instruction, generate, context, previous, fallback=True)
     raise PlanningError(previous)
+
+
+def fallback_available(state):
+    """Only a serial-plan rejection can unlock the single extra reservation."""
+    return ("task_plan" not in state
+            and type(state.get("planning_attempts")) is int
+            and state["planning_attempts"] == MAX_PLANNING_ATTEMPTS
+            and state.get("planning_issue") == "chain"
+            and not state.get("planning_fallback_used")
+            and not state.get("planning_exhausted")
+            and state.get("stage") != "recovery_required"
+            and not state.get("manual_pause"))
 
 
 def ensure_plan(checkpoint, instruction, generate, context=None):
@@ -120,15 +184,21 @@ def ensure_plan(checkpoint, instruction, generate, context=None):
     if "task_plan" in state:
         return Scheduler(checkpoint)
     attempt = state.get("planning_attempts", 0)
-    if type(attempt) is not int or not 0 <= attempt < MAX_PLANNING_ATTEMPTS:
+    fallback = fallback_available(state)
+    if (type(attempt) is not int or not 0 <= attempt <= MAX_PLANNING_ATTEMPTS
+            or (attempt == MAX_PLANNING_ATTEMPTS and not fallback)
+            or state.get("planning_fallback_used")):
         raise PlanningError("budget")
     previous = state.get("planning_issue")
     # Reserve the attempt before calling Qwen so even a process crash is bounded.
-    state["planning_attempts"] = attempt + 1
+    if fallback:
+        state["planning_fallback_used"] = True
+    else:
+        state["planning_attempts"] = attempt + 1
     state["planning_issue"] = "interrupted"
     checkpoint.save()
     try:
-        plan = _plan_once(instruction, generate, context, previous)
+        plan = _plan_once(instruction, generate, context, previous, fallback=fallback)
     except PlanningError as exc:
         state["planning_issue"] = str(exc)
         checkpoint.save()
