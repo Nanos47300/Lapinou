@@ -36,8 +36,24 @@ try{
     }
     if($scheduler.Actions[0].Arguments -ne 'new' -or [IO.File]::ReadAllText("$scratch\active") -ne 'new'){throw 'Activation failed'}
     Write-Output 'PASS busy, failed cycle rollback and verified start'
+    $plan.Offline=$true
+    $scheduler=@{State='Disabled';Actions=@($plan.Old)}
+    Switch-BridgeVersion $plan
+    if($scheduler.State -ne 'Disabled' -or $scheduler.Actions[0].Arguments -cne 'new' -or
+       (Read-BridgeState "$scratch\staged.json").commit -cne 'new'){throw 'Offline preparation failed'}
+    [IO.File]::Delete("$scratch\staged.json")
+    $scheduler=@{State='Disabled';Actions=@($plan.Old)}
+    function Set-ScheduledTask($TaskName,$TaskPath,$Action){
+        $scheduler.Actions=@($Action)
+        if($Action.Arguments -eq 'new'){throw 'Simulated failure'}
+    }
+    try{Switch-BridgeVersion $plan;throw 'Unexpected activation'}
+    catch{if($_.Exception.Message -ne 'Simulated failure'){throw}}
+    if($scheduler.State -ne 'Disabled' -or $scheduler.Actions[0].Arguments -ne 'old' -or
+       (Test-Path "$scratch\staged.json")){throw 'Offline rollback failed'}
+    Write-Output 'PASS disabled installation and rollback without starting the task'
 }finally{
     $env:USERPROFILE=$homeBefore
-    foreach($file in 'status.json','activity.json','boot.json','active','active.tmp'){[IO.File]::Delete((Join-Path $scratch $file))}
+    foreach($file in 'status.json','activity.json','boot.json','active','active.tmp','staged.json'){[IO.File]::Delete((Join-Path $scratch $file))}
     [IO.Directory]::Delete($scratch)
 }

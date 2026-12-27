@@ -23,6 +23,26 @@ AGENTS = {
 }
 
 
+class PauseRequested(Exception):
+    """Stop at a safe boundary without charging an incident."""
+
+
+def pause_path(mission_id):
+    if not re.fullmatch(r"(TEST|MISSION)-[0-9]{1,32}", mission_id):
+        raise ValueError("Invalid pause identifier")
+    return ROOT.parent / (mission_id + ".pause")
+
+
+def pause_requested(mission_id):
+    path = pause_path(mission_id)
+    return path.is_symlink() or path.exists()
+
+
+def check_pause(mission_id):
+    if pause_requested(mission_id):
+        raise PauseRequested()
+
+
 class Checkpoint:
     def __init__(self, mission):
         mission_id = mission["id"]

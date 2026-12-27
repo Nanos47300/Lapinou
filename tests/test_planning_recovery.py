@@ -107,6 +107,55 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(self.send.call_count, 1)
         self.assertNotIn("private message", json.dumps(result))
 
+    def test_manual_pause_preserves_progress_and_does_not_consume_attempts(self):
+        hold = cp.pause_path(self.m["id"])
+        hold.touch()
+        state = self.poll()
+        self.assertTrue(state["manual_pause"])
+        self.assertEqual(state["technical_failures"], 0)
+        self.assertEqual(self.poll(), state)
+        self.assertEqual(self.events()[-1]["phase"], "manual_pause")
+        self.send.assert_not_called()
+        marker = self.root / (self.m["id"] + ".resume")
+        marker.write_text(hashlib.sha256(cp.Checkpoint(self.m).path.read_bytes()).hexdigest())
+        with patch.object(resume, "preflight", side_effect=PermissionError):
+            self.assertFalse(resume.consume(self.m, self.pending, self.target))
+        self.assertTrue(hold.exists())
+        self.assertEqual(self.poll(), state)
+        marker.write_text(hashlib.sha256(cp.Checkpoint(self.m).path.read_bytes()).hexdigest())
+        with patch.object(resume, "preflight", return_value="a" * 40):
+            self.assertTrue(resume.consume(self.m, self.pending, self.target))
+        self.assertFalse(hold.exists())
+        self.assertFalse(cp.Checkpoint(self.m).data["manual_pause"])
+
+    def test_pause_between_tasks_leaves_the_other_task_pending(self):
+        self.send.return_value = {"done": True, "response": json.dumps({"tasks": [
+            {"id": "a", "instruction": "first"}, {"id": "b", "instruction": "second"}]})}
+        def task(*args, **kwargs):
+            cp.pause_path(self.m["id"]).touch()
+            return {"status": "no_changes"}
+        with patch.object(engine, "execute", side_effect=task) as execute, \
+             patch.object(engine, "current_commit", return_value="a" * 40):
+            state = self.poll()
+            self.assertEqual(state["task_plan"]["a"]["status"], "completed")
+            self.assertEqual(state["task_plan"]["b"]["status"], "pending")
+            self.assertEqual(state["technical_failures"], 0)
+            self.assertEqual(self.poll(), state)
+            self.assertEqual(execute.call_count, 1)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertFalse(self.pending.exists())
+
+    def test_pause_does_not_block_an_independent_mission(self):
+        cp.pause_path(self.m["id"]).touch()
+        self.assertTrue(self.poll()["manual_pause"])
+        self.m = dict(self.m, id="TEST-41231")
+        self.send.return_value = {"done": True, "response": '{"tasks":[]}'}
+        state = cp.Checkpoint(self.m)
+        state.data.update(integration_origin="a" * 40, dispatch_mode="decomposed")
+        state.save()
+        self.assertEqual(self.poll()["planning_attempts"], 1)
+        self.assertEqual(self.send.call_count, 1)
+
     def test_git_failure_never_shown_as_qwen(self):
         with patch.object(engine, "initialize", side_effect=RuntimeError("private path")):
             state = self.poll()

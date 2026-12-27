@@ -16,8 +16,15 @@ function Get-BridgePlan($base,$engine,$revision){
     $previous=Join-Path $dir $Matches[1]
     Check-Path $previous
     $boot=Read-BridgeState "$previous\boot.json"
-    if(!$boot -or [IO.File]::ReadAllText("$previous\active").Trim() -cne $boot.commit){
+    $staged=Read-BridgeState "$previous\staged.json"
+    if($staged -and $staged.commit -ceq $revision -and $task.State -eq 'Disabled'){return}
+    if(!$boot -or (![IO.File]::Exists("$previous\active") -and !$staged)){
         throw 'Activation precedente incomplete.'
+    }
+    if([IO.File]::Exists("$previous\active")){
+        if([IO.File]::ReadAllText("$previous\active").Trim() -cne $boot.commit){throw 'Activation precedente incomplete.'}
+    }elseif($staged.commit -cne $boot.commit -or $task.State -ne 'Running'){
+        throw 'Demarrage de la passerelle non confirme.'
     }
     if($boot.commit -ceq $revision){return}
     $source=Join-Path $previous 'demarrer412.py'
@@ -35,9 +42,20 @@ function Get-BridgePlan($base,$engine,$revision){
             $oldLeaf='4.12.2-9a450c1d2250'
             $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
         }
+        '584d1e065935b1ef9b812ebdf827d16b24e76e6b' {
+            $oldLeaf='4.12.3-584d1e065935'
+            # The 4.12.3 installer changed only these two literals in the
+            # verified 4.12.2 launcher. Authenticate the exact reverse transform.
+            $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
+        }
         default {throw 'Version precedente de la passerelle non reconnue.'}
     }
-    if($task.State -ne 'Running' -or (Get-Process -Id $boot.pid).Path -ne $old.Execute){
+    $offline=$task.State -eq 'Disabled'
+    if($offline){
+        if($boot.pid -gt 0 -and (Get-Process -Id $boot.pid -ErrorAction SilentlyContinue).Path -eq $old.Execute){
+            throw 'Passerelle encore active. Arret non confirme.'
+        }
+    }elseif($task.State -ne 'Running' -or (Get-Process -Id $boot.pid).Path -ne $old.Execute){
         throw 'Passerelle inactive. La relancer avant la mise a jour.'
     }
     if(Get-ChildItem -LiteralPath $previous -Filter 'reprendre-*'){throw 'Consigne de reprise manuelle presente.'}
@@ -46,8 +64,18 @@ function Get-BridgePlan($base,$engine,$revision){
     $entry=Join-Path $folder 'demarrer412.py'
     # Preserve the local hold rules. Neither mission IDs nor credentials enter the release.
     $bytes=[IO.File]::ReadAllBytes($source)
+    $verifyBytes=$bytes
+    if($boot.commit -ceq '584d1e065935b1ef9b812ebdf827d16b24e76e6b'){
+        $current=[Text.Encoding]::ASCII.GetString($bytes)
+        if(!$current.Contains($boot.commit) -or !$current.Contains($oldLeaf)){throw 'Lanceur 4.12.3 incomplet.'}
+        $original=$current.Replace($boot.commit,'9a450c1d225083f081bac7dca3404e62ee4d24a3').Replace($oldLeaf,'4.12.2-9a450c1d2250')
+        $verifyBytes=[Text.Encoding]::ASCII.GetBytes($original)
+        if([Text.Encoding]::ASCII.GetString($verifyBytes).Replace('9a450c1d225083f081bac7dca3404e62ee4d24a3',$boot.commit).Replace('4.12.2-9a450c1d2250',$oldLeaf) -cne $current -or [Convert]::ToBase64String($bytes) -cne [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($current))){
+            throw 'Lanceur modifie.'
+        }
+    }
     $sha=[Security.Cryptography.SHA256]::Create()
-    try{$digest=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}finally{$sha.Dispose()}
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash($verifyBytes)).Replace('-','')}finally{$sha.Dispose()}
     if($digest -cne $expectedBoot){throw 'Lanceur modifie.'}
     $text=[Text.Encoding]::ASCII.GetString($bytes).Replace($boot.commit,$revision).Replace($oldLeaf,(Split-Path $engine -Leaf))
     [IO.File]::WriteAllText($entry,$text,[Text.Encoding]::ASCII)
@@ -58,7 +86,7 @@ function Get-BridgePlan($base,$engine,$revision){
     $backup=Join-Path $folder 'avant.xml'
     Export-ScheduledTask -TaskPath '\' -TaskName 'Lapinou-Passerelle' | Set-Content -LiteralPath $backup -Encoding Unicode
     if(!([xml][IO.File]::ReadAllText($backup)).Task.Actions.Exec.Command){throw 'Sauvegarde de la passerelle invalide.'}
-    return @{Old=$old;Next=$next;Folder=$folder;Boot=$boot;Revision=$revision;StateDir="$base\bridge-test";Previous=$previous}
+    return @{Offline=$offline;Old=$old;Next=$next;Folder=$folder;Boot=$boot;Revision=$revision;StateDir="$base\bridge-test";Previous=$previous}
 }
 
 function Stop-BridgeForUpdate {
@@ -70,7 +98,48 @@ function Stop-BridgeForUpdate {
     throw 'Arret de la passerelle non confirme.'
 }
 
+function Stage-DisabledBridge($plan){
+    $taskName='Lapinou-Passerelle'
+    $task=Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+    if($task.State -ne 'Disabled' -or $task.Actions.Count -ne 1 -or
+       $task.Actions[0].Arguments -cne $plan.Old.Arguments -or
+       $task.Actions[0].Execute -cne $plan.Old.Execute -or
+       $task.Actions[0].WorkingDirectory -cne $plan.Old.WorkingDirectory){
+        throw 'Passerelle modifiee pendant la preparation.'
+    }
+    if(Get-ChildItem -LiteralPath $plan.Previous -Filter 'reprendre-*'){throw 'Consigne de reprise modifiee.'}
+    $staged=Join-Path $plan.Folder 'staged.json'
+    $changed=$false
+    try{
+        $changed=$true
+        $null=Set-ScheduledTask -TaskPath '\' -TaskName $taskName -Action $plan.Next
+        $after=Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+        if($after.State -ne 'Disabled' -or $after.Actions.Count -ne 1 -or
+           $after.Actions[0].Arguments -cne $plan.Next.Arguments -or
+           $after.Actions[0].Execute -cne $plan.Next.Execute -or
+           $after.Actions[0].WorkingDirectory -cne $plan.Next.WorkingDirectory){
+            throw 'Bascule hors ligne non confirmee.'
+        }
+        [IO.File]::WriteAllText($staged,(@{commit=$plan.Revision}|ConvertTo-Json -Compress))
+    }catch{
+        $reason=$_.Exception.Message
+        if($changed){
+            if((Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -ne 'Disabled'){
+                $null=Disable-ScheduledTask -TaskPath '\' -TaskName $taskName
+            }
+            $null=Set-ScheduledTask -TaskPath '\' -TaskName $taskName -Action $plan.Old
+            $restored=Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+            if($restored.State -ne 'Disabled' -or $restored.Actions[0].Arguments -cne $plan.Old.Arguments){
+                throw 'Restauration de la passerelle non confirmee.'
+            }
+        }
+        [IO.File]::Delete($staged)
+        throw $reason
+    }
+}
+
 function Switch-BridgeVersion($plan){
+    if($plan.Offline){Stage-DisabledBridge $plan;return}
     $taskName='Lapinou-Passerelle'
     $deadline=(Get-Date).AddSeconds(90)
     $pending=Join-Path $env:USERPROFILE 'Lapinou-Workspace\pending_reports'

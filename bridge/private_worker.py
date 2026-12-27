@@ -33,21 +33,27 @@ def process_project(mission, pending, target):
     try:
         from bridge import project_recovery
         from bridge import project_node, project_runner, project_resume
-        from bridge.project_checkpoint import Checkpoint
-        state = Checkpoint(mission).data
-        if project_recovery.requires_intervention(state):
+        from bridge.project_checkpoint import Checkpoint, PauseRequested, check_pause, pause_requested
+        checkpoint = Checkpoint(mission)
+        state = checkpoint.data
+        if pause_requested(mission_id) and not state.get("manual_pause"):
+            checkpoint.update("recovery_required", manual_pause=True,
+                              technical_failures=state.get("technical_failures", 0))
+        if state.get("manual_pause") or project_recovery.requires_intervention(state):
             # A crash during the final request can leave the reserve on disk
             # without a corresponding failure event. Keep this pause resumable.
-            if project_recovery.planning_exhausted(state) and state.get("stage") != "recovery_required":
+            if (not state.get("manual_pause") and project_recovery.planning_exhausted(state)
+                    and state.get("stage") != "recovery_required"):
                 project_recovery.failure(mission, "PlanningError")
                 state = Checkpoint(mission).data
             marker = project_resume.cp.ROOT.parent / (mission_id + ".resume")
             if marker.is_file():
                 activity(mission_id, "project_preflight", mission_type)
             if not project_resume.consume(mission, pending, target):
-                activity(mission_id, "recovery_required", mission_type,
-                         planning_issue=state.get("planning_issue"))
+                phase = "manual_pause" if state.get("manual_pause") else "recovery_required"
+                activity(mission_id, phase, mission_type, planning_issue=state.get("planning_issue"))
                 return
+        check_pause(mission_id)
         if not project_recovery.ready(mission):
             state = Checkpoint(mission).data
             phase = (
@@ -134,6 +140,7 @@ def process_project(mission, pending, target):
                 progress=progress
             )
 
+            check_pause(mission_id)
             report = finalize_mission(
                 mission,
                 runner=adapters["runner"],
@@ -149,6 +156,12 @@ def process_project(mission, pending, target):
             report["status"] if mode == "decomposed" else "execution_returned",
             mission_type, **current
         )
+    except PauseRequested:
+        checkpoint = Checkpoint(mission)
+        checkpoint.update("recovery_required", manual_pause=True,
+                          technical_failures=checkpoint.data.get("technical_failures", 0))
+        activity(mission_id, "manual_pause", mission_type, **current)
+        return
     except Exception as exc:
         report = {"status": "blocked", "error_type": type(exc).__name__}
         import subprocess

@@ -109,7 +109,7 @@ $script:stepNames=@{
     validated_local='Validation locale reussie'; validation_failed='Validation en echec'
     partial='Mission partielle'; rejected='Refus'; no_changes='Aucun changement'; completed='Termine'
     project_blocked='Mission bloquee'; blocked='Blocage'; failed='Echec'; retry_wait='Reprise programmee'
-    recovery_required='Intervention requise'; report_sending='Envoi du rapport'; report_sent='Rapport envoye'
+    manual_pause='Mission en pause'; recovery_required='Intervention requise'; report_sending='Envoi du rapport'; report_sent='Rapport envoye'
     report_pending='Rapport en attente'; generating='Generation'; executing='Execution'
     louis_audit='Audit'; counter_audit='Contre-audit'; benoit_correction='Correction'
     execution_returned='Fin du traitement'; technical_failure='Incident technique'; proposal_ready='Proposition locale'
@@ -278,7 +278,7 @@ function Get-LocalMissionTrace([string]$key){
         if(!$label -and $cp.finalization_report.status -and $script:stepNames.ContainsKey([string]$cp.finalization_report.status)){
             $label=$script:stepNames[[string]$cp.finalization_report.status]
         }
-        if(!$label){$label='Intervention requise'}
+        if(!$label){$label=if($cp.manual_pause -eq $true){'Mission en pause'}else{'Intervention requise'}}
         if($cp.planning_exhausted -eq $true){$label+=' / Planification '+$cp.planning_attempts+'/3'}
         if($cp.error_type -cmatch '^[A-Za-z]{1,40}Error$'){$label+=' / incident precedent '+$cp.error_type}
         $tasks=@($cp.task_plan.PSObject.Properties|Where-Object {$_.Name -cmatch '^[A-Za-z0-9_-]{1,40}$'})
@@ -303,6 +303,76 @@ function Get-LocalMissionTrace([string]$key){
         }finally{$hash.Dispose()}
         return $label+$line
     }catch{return}
+}
+
+function Request-MissionPause([string]$key){
+    if($key -cnotmatch '^(MISSION|TEST)-[0-9]{1,32}$'){throw 'Identifiant de mission invalide.'}
+    $base=Join-Path $env:USERPROFILE 'Lapinou-Workspace'
+    $exchange=Join-Path $env:USERPROFILE 'Lapinou-Exchange'
+    $inputFile=Get-Item -LiteralPath "$exchange\inbox\$key.json" -ErrorAction Stop
+    if($inputFile.Length -gt 4000 -or ($inputFile.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        throw 'Fichier de mission invalide.'
+    }
+    $m=[IO.File]::ReadAllText($inputFile.FullName)|ConvertFrom-Json
+    if($m.id -cne $key -or $m.type -cne 'project_development_v1' -or
+       [IO.File]::Exists("$exchange\outbox\$key.json") -or [IO.File]::Exists("$base\pending_reports\$key.json")){
+        throw 'Mission terminee ou non eligible.'
+    }
+    $null=[IO.Directory]::CreateDirectory($base)
+    if([IO.File]::Exists("$base\$key.resume")){throw 'Une reprise est deja demandee.'}
+    $path=Join-Path $base ($key+'.pause')
+    if(![IO.File]::Exists($path)){
+        $stream=[IO.File]::Open($path,'CreateNew','Write','None')
+        $stream.Dispose()
+    }
+}
+function Show-MissionPause {
+    $base=Join-Path $env:USERPROFILE 'Lapinou-Workspace'
+    $exchange=Join-Path $env:USERPROFILE 'Lapinou-Exchange'
+    $dialog=[Windows.Forms.Form]::new()
+    $dialog.Text='Mettre une mission en pause'
+    $dialog.ClientSize=[Drawing.Size]::new(610,205)
+    $dialog.StartPosition='CenterParent'
+    $choices=[Windows.Forms.ComboBox]::new()
+    $choices.DropDownStyle='DropDownList';$choices.SetBounds(16,16,578,32)
+    $note=[Windows.Forms.Label]::new();$note.SetBounds(16,59,578,83)
+    $go=[Windows.Forms.Button]::new();$go.SetBounds(16,150,270,38);$go.Text='Mettre en pause'
+    $back=[Windows.Forms.Button]::new();$back.SetBounds(310,150,284,38);$back.Text='Fermer';$back.DialogResult='Cancel'
+    $dialog.Controls.AddRange(@($choices,$note,$go,$back))
+    $items=@{}
+    try{
+        foreach($file in @(Get-ChildItem -LiteralPath "$exchange\inbox" -Filter '*.json' -File -ErrorAction SilentlyContinue)){
+            $key=$file.BaseName
+            if($key -cnotmatch '^(MISSION|TEST)-[0-9]{1,32}$' -or $file.Length -gt 4000 -or
+               ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+               [IO.File]::Exists("$exchange\outbox\$key.json") -or [IO.File]::Exists("$base\pending_reports\$key.json")){continue}
+            try{
+                $m=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json
+                if($m.id -cne $key -or $m.type -cne 'project_development_v1' -or $m.project -cnotmatch '^[a-z0-9_-]{1,64}$'){continue}
+                $items[$key]=$m.project
+                $null=$choices.Items.Add($key)
+            }catch{continue}
+        }
+        if(!$choices.Items.Count){throw 'Aucune mission de developpement en attente.'}
+        $choices.Add_SelectedIndexChanged({
+            $key=[string]$choices.SelectedItem
+            $go.Enabled=![IO.File]::Exists("$base\$key.pause")
+            $note.Text=if($go.Enabled){"Projet $($items[$key]). La pause prend effet avant la prochaine tache. La tache en cours peut se terminer. Les autres missions restent disponibles."}
+                else{"Pause deja demandee pour $($items[$key]). Utiliser Verifier et reprendre apres confirmation de la pause."}
+        })
+        $a=Read-AgentFile 'activity'
+        $choices.SelectedIndex=[Math]::Max(0,$choices.Items.IndexOf([string]$a.mission_id))
+        $go.Add_Click({
+            try{
+                $key=[string]$choices.SelectedItem
+                Request-MissionPause $key
+                $go.Enabled=$false
+                $note.Text="Pause demandee pour $key. La passerelle doit la confirmer. Aucune relance automatique de cette mission."
+            }catch{$note.Text=$_.Exception.Message}
+        })
+        Apply-LapinouWindowTheme $dialog
+        [void]$dialog.ShowDialog($script:dashboard)
+    }finally{$dialog.Dispose()}
 }
 
 function Show-MissionResume {
@@ -332,7 +402,7 @@ function Show-MissionResume {
                 $hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 $cp=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json
                 $m=[IO.File]::ReadAllText("$exchange\inbox\$key.json")|ConvertFrom-Json
-                if($cp.stage -ne 'recovery_required' -or ($cp.technical_failures -lt 5 -and $cp.planning_exhausted -ne $true) -or
+                if($cp.stage -ne 'recovery_required' -or ($cp.technical_failures -lt 5 -and $cp.planning_exhausted -ne $true -and $cp.manual_pause -ne $true) -or
                     $m.id -cne $key -or $cp.mission_id -cne $key -or $m.type -ne 'project_development_v1'){continue}
                 $items[$key]=@{Project=$m.project;Error=$cp.error_type;Hash=$hash;Count=$cp.technical_failures}
                 $null=$choices.Items.Add($key)
@@ -393,7 +463,7 @@ function Refresh-AgentDashboard {
     }
     $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
     $v=Get-AgentView $b $a $alive $now
-    if($v.Event -and $a.phase -eq 'recovery_required'){
+    if($v.Event -and $a.phase -in @('recovery_required','manual_pause')){
         $note=Get-LocalMissionTrace $a.mission_id
         if($note){$v.Detail=$note;$v.Headline=$a.mission_id+' / '+$note}
     }
@@ -443,7 +513,7 @@ function Refresh-AgentDashboard {
                     $duration=$v.Elapsed
                 }else{
                     $state='Dernier evenement'
-                    if($a.phase -in @('retry_wait','recovery_required','report_pending')){$state=$v.Detail}
+                    if($a.phase -in @('retry_wait','recovery_required','manual_pause','report_pending')){$state=$v.Detail}
                 }
             }
             $row=[Windows.Forms.ListViewItem]::new($name)
@@ -460,7 +530,7 @@ function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.12.3 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
+    $script:dashboard.Text='Lapinou V4.12.4 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
@@ -496,7 +566,10 @@ function Open-LapinouDashboard {
     $log.Add_Click({try{if(!(Test-Path -LiteralPath $script:monitorLog)){Write-MonitorLog 'Journal initialise.'};Start-Process notepad.exe -ArgumentList ('"'+$script:monitorLog+'"')}catch{Show-MonitorError $_.Exception.Message}})
     $reload.Add_Click({try{Refresh-MonitorProjects}catch{Show-MonitorError $_.Exception.Message}})
         $agentTitle = New-Object Windows.Forms.Label
-    $agentTitle.SetBounds(18,455,476,30)
+    $agentTitle.SetBounds(18,455,344,30)
+    $pause=Monitor-Button 'Pause mission' 368 128
+    $pause.SetBounds(368,449,128,35)
+    $pause.Add_Click({try{Show-MissionPause}catch{Show-MonitorError $_.Exception.Message}})
     $resume=Monitor-Button 'Verifier et reprendre' 756 226
     $resume.SetBounds(756,449,226,35)
     $resume.Add_Click({try{Show-MissionResume}catch{Show-MonitorError $_.Exception.Message}})
@@ -504,7 +577,7 @@ function Open-LapinouDashboard {
     $chat.SetBounds(506,449,240,35)
     $chat.Add_Click({Show-LapinouAi})
     $agentTitle.Text = 'MENAGERIE - ACTIVITE DES AGENTS'
-    $agentTitle.Font = [Drawing.Font]::new('Segoe UI',14)
+    $agentTitle.Font = [Drawing.Font]::new('Segoe UI',12)
     $script:dashboard.Controls.Add($agentTitle)
 
     $script:agentList = New-Object Windows.Forms.ListView

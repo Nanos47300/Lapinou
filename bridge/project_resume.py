@@ -146,6 +146,10 @@ def consume(mission, pending, target):
         before = checkpoint.path.read_bytes()
         if (hashlib.sha256(before).hexdigest() != token or pending.exists() or target.exists()):
             raise PermissionError("Stale resume request")
+        hold = cp.pause_path(mid)
+        manual = checkpoint.data.get("manual_pause") is True
+        if hold.is_symlink() or (hold.exists() and not manual):
+            raise PermissionError("Requires manual review")
         checkpoint.data = replan_legacy(mission, checkpoint.data)
         base = preflight(mission, checkpoint.data)
         if checkpoint.path.read_bytes() != before or pending.exists() or target.exists():
@@ -165,7 +169,10 @@ def consume(mission, pending, target):
             state.pop("planning_attempts", None)
             state.pop("planning_issue", None)
         checkpoint.update("retry_wait", dispatch_mode="decomposed", integration_origin=base,
-                          technical_failures=0, retry_after=0, retry_seconds=0, planning_exhausted=False)
+                          technical_failures=0, retry_after=0, retry_seconds=0,
+                          planning_exhausted=False, manual_pause=False)
+        if manual:
+            hold.unlink(missing_ok=True)
     except Exception as exc:
         # No command line, repository path or model output in UI diagnostics.
         reasons = {

@@ -46,7 +46,7 @@ def _append(path, event):
                 last["ended_at"] = max(last["updated_at"], event["updated_at"])
             else:
                 last["interrupted"] = True  # Never invent a stop time after a crash.
-        elif (event["phase"] in ("retry_wait", "recovery_required")
+        elif (event["phase"] in ("retry_wait", "recovery_required", "manual_pause")
               and last.get("mission_id") == event["mission_id"]
               and last.get("phase") == event["phase"]):
             return

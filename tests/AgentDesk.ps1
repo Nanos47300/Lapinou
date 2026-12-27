@@ -79,6 +79,25 @@ try {
     $b.phase='report_delivery';$a.agent='Livreur';$a.phase='report_sending'
     if(!(Get-AgentView $b $a $true $now).Live){throw 'Missing delivery'}
     if((Get-AgentView $b $a $false $now).Live){throw 'Dead process'}
+    $oldHome=$env:USERPROFILE
+    try {
+        $env:USERPROFILE=$env:LOCALAPPDATA
+        $inbox=Join-Path $env:USERPROFILE 'Lapinou-Exchange\inbox'
+        $null=New-Item -ItemType Directory -Force -Path $inbox
+        $file=Join-Path $inbox 'TEST-12345.json'
+        @{id='TEST-12345';type='project_development_v1';project='demo'}|ConvertTo-Json|Set-Content $file -Encoding ASCII
+        Request-MissionPause 'TEST-12345'
+        Request-MissionPause 'TEST-12345'
+        if(![IO.File]::Exists("$env:USERPROFILE\Lapinou-Workspace\TEST-12345.pause")){throw 'Pause request absent'}
+        if((Get-AgentStep @{phase='manual_pause'}) -ne 'Mission en pause'){throw 'Missing pause status'}
+        try{Request-MissionPause '../outside';throw 'Invalid key accepted'}catch{if($_.Exception.Message -ne 'Identifiant de mission invalide.'){throw}}
+    }finally{
+        $env:USERPROFILE=$oldHome
+        foreach($dir in 'Lapinou-Exchange','Lapinou-Workspace'){
+            $path=Join-Path $env:LOCALAPPDATA $dir
+            if([IO.Directory]::Exists($path)){[IO.Directory]::Delete($path,$true)}
+        }
+    }
     Write-Output 'PASS 9 themes, layout, 6 agents, timeline, progress, stale state and delivery'
 }finally{
     $env:LOCALAPPDATA=$before

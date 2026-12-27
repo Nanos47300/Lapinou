@@ -7,6 +7,7 @@ import traceback
 from pathlib import Path
 
 from .project_decomposition import ensure_plan
+from .project_checkpoint import check_pause
 from .project_audit_cache import InvalidAuditResponse
 from .ollama_probe import ModelResponseError
 
@@ -46,6 +47,7 @@ def execute_plan(
     context=None
 ):
     def planning(prompt):
+        check_pause(mission["id"])
         if progress is not None:
             progress("planning", attempt=checkpoint.data["planning_attempts"])
         return generate(prompt)
@@ -62,6 +64,7 @@ def execute_plan(
             progress(phase, **details)
 
     while not scheduler.finished():
+        check_pause(mission["id"])
 
         running = any(
             task["status"] == "running"

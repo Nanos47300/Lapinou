@@ -1,4 +1,4 @@
-# Lapinou V4.12.3 — validation avant publication
+# Lapinou V4.12.4 — validation avant publication
 
 ## Essai avant publication
 
@@ -18,9 +18,9 @@ Huit heures est une proposition pour un essai de nuit. Chaque cycle se termine a
 
 ## Installation et mise en service
 
-Après publication officielle, depuis la version 4.12 ou 4.12.1, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.3, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.3-Installation.ps1 vérifie le contenu sans installer.
+Après publication officielle, depuis la version 4.12 ou 4.12.1, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.4, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.4-Installation.ps1 vérifie le contenu sans installer.
 
-L'installateur dépose le nouveau moteur à côté du précédent. Pour la passerelle gérée 4.12 ou 4.12.1, il vérifie le lanceur local, sauvegarde la tâche planifiée et attend une période d'inactivité. Il bascule le moteur après redémarrage de l'interface, puis vérifie le premier cycle avant de permettre la réception des missions. Une mission active ou un rapport en attente empêche la bascule. En cas d'échec du premier cycle, il rétablit l'action précédente et demande le redémarrage de la passerelle. Les missions en pause restent en pause. L'installation ne crée pas de tâche planifiée et n'active aucune autorisation de livraison supplémentaire.
+L'installateur dépose le nouveau moteur à côté du précédent. Pour une passerelle gérée et active, il vérifie le lanceur local, sauvegarde la tâche planifiée et attend une période d'inactivité. Il bascule le moteur après redémarrage de l'interface, puis vérifie le premier cycle avant de permettre la réception des missions. Une mission active ou un rapport en attente empêche la bascule. En cas d'échec du premier cycle, il rétablit l'action précédente et demande le redémarrage de la passerelle. Les missions en pause restent en pause. L'installation ne crée pas de tâche planifiée et n'active aucune autorisation de livraison supplémentaire.
 
 Le bandeau présente l'activité en cours chaque seconde. Cliquer sur un agent ouvre le suivi détaillé. **Historique** affiche les 300 derniers événements locaux depuis l'installation, avec les horaires en heure locale. Une fin inconnue indique une interruption sans heure de fin confirmée. La progression compte les tâches terminées. Les audits et les tests globaux peuvent continuer après la dernière tâche.
 
@@ -41,3 +41,9 @@ La fenêtre Historique affiche la planification uniquement pendant l'appel au mo
 Pour une nouvelle planification, le moteur demande un plan compact de 1 à 6 tâches avec un schéma JSON. Il enregistre chaque tentative avant l'appel. Après trois échecs, la mission reste en pause, même après redémarrage. Le seuil général de cinq incidents reste applicable. Un plan déjà enregistré est repris tel quel, sans nouvel appel au modèle. La reprise explicite garde le verrou, la sauvegarde et les contrôles du dépôt, du modèle et des tests.
 
 Le test `python -B tests/test_planning_recovery.py` utilise une mission fictive et des réponses simulées. Il couvre le redémarrage, la limite persistante, la reprise après troncature, la compatibilité avec les anciens points de reprise et les erreurs Git. La simulation `python -B tests/Validation412.py` utilise un dépôt Git temporaire. Ces essais ne valident pas la réponse du modèle installé sur un PC.
+
+## Pause d’une mission et installation avec la passerelle désactivée
+
+Dans la Ménagerie, **Pause mission** permet de choisir une mission de développement, même lorsque la passerelle est désactivée. La demande est locale et persistante. À la prochaine vérification, Lapinou la confirme dans l’historique. Une tâche déjà commencée peut se terminer avant la pause. La pause ne ferme pas Ollama et n’arrête pas les autres missions. **Vérifier et reprendre** déclenche les contrôles habituels et conserve les sauvegardes. Une reprise refusée maintient la pause.
+
+Avec la tâche Windows désactivée, l’installateur vérifie le lanceur géré, prépare le moteur et sauvegarde la tâche avant de modifier son action. La tâche reste désactivée et aucun premier cycle n’est annoncé. La passerelle doit être réactivée séparément. Le changement de version n’autorise pas une reprise de mission en pause. Un lanceur personnalisé ou dont l’empreinte est inconnue est refusé. Pour la V4.12.3, la vérification repose sur la transformation réversible du lanceur géré V4.12.2.
