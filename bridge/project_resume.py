@@ -161,8 +161,11 @@ def consume(mission, pending, target):
         state.setdefault("manual_recovery", []).append({
             "at": time.time(), "previous_failures": state["technical_failures"],
             "previous_error": state.get("error_type"), "snapshot": token})
+        if "task_plan" not in state:
+            state.pop("planning_attempts", None)
+            state.pop("planning_issue", None)
         checkpoint.update("retry_wait", dispatch_mode="decomposed", integration_origin=base,
-                          technical_failures=0, retry_after=0, retry_seconds=0)
+                          technical_failures=0, retry_after=0, retry_seconds=0, planning_exhausted=False)
     except Exception as exc:
         # No command line, repository path or model output in UI diagnostics.
         reasons = {

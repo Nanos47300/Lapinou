@@ -80,6 +80,10 @@ def activity(mission_id, phase, mission_type, **details):
         for key in ("attempt", "completed", "total"):
             if type(details.get(key)) is int and 0 <= details[key] <= 999999:
                 event[key] = details[key]
+        if details.get("planning_issue") in ("timeout", "truncated", "model", "connection",
+                                             "format", "size", "setup", "chain", "dependency",
+                                             "interrupted", "budget"):
+            event["planning_issue"] = details["planning_issue"]
         if re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", str(details.get("task", ""))):
             event["task"] = str(details["task"])
         if re.fullmatch(r"[a-z0-9_]{1,64}", mission_type):

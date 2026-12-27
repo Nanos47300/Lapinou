@@ -1,0 +1,149 @@
+"""Simulate worker polls and restarts with a temporary repository and local responses."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "bridge")]
+import private_worker as worker
+from bridge import project_adapters as adapters, project_checkpoint as cp
+from bridge import project_decomposed_engine as engine, project_recovery as recovery
+from bridge import project_resume as resume, project_registry as registry
+from bridge import project_decomposition as planner
+
+class PlanningRecovery(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.enterContext(patch.object(cp, "ROOT", self.root / "checkpoints"))
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.root),
+                                     LAPINOU_PROJECT_EXECUTION="1", LAPINOU_DECOMPOSED_EXECUTION="1"))
+        self.project = registry.Project("demo", self.root, "https://github.com/demo/mock.git", "dev")
+        self.enterContext(patch.object(registry, "get", return_value=self.project))
+        self.enterContext(patch.object(engine, "get", return_value=self.project))
+        self.enterContext(patch.object(engine, "git", return_value=self.project.remote))
+        self.enterContext(patch.object(engine, "initialize"))
+        self.send = self.enterContext(patch.object(adapters, "request"))
+        self.m = dict(id="TEST-41230", type="project_development_v1", project="demo",
+                      instruction="Synthetic mission with confidential details")
+        self.pending = self.root / "pending"
+        self.target = self.root / "outbox"
+        state = cp.Checkpoint(self.m)
+        state.data.update(integration_origin="a" * 40, dispatch_mode="decomposed")
+        state.save()
+
+    def poll(self):
+        with resume.exclusive(self.m["id"]) as acquired:
+            self.assertTrue(acquired)
+            worker.process_project(self.m, self.pending, self.target)
+        return cp.Checkpoint(self.m).data
+
+    def retry(self):
+        state = cp.Checkpoint(self.m)
+        state.data["retry_after"] = 0
+        state.save()
+        return self.poll()
+
+    def events(self):
+        path = self.root / "Lapinou" / "bridge-test" / "agent-history.json"
+        return json.loads(path.read_text(encoding="utf-8"))["events"]
+
+    def test_bad_plan_capped_across_polls_and_restart(self):
+        self.send.return_value = {"done": True, "response": '{"tasks":[]}'}
+        for attempt in range(1, 4):
+            state = self.retry()
+            self.assertEqual(state["planning_attempts"], attempt)
+            self.assertEqual(state["planning_issue"], "size")
+            self.assertEqual(self.send.call_count, attempt)
+            self.assertEqual(self.poll(), state)
+        self.assertEqual(state["stage"], "recovery_required")
+        self.assertTrue(state["planning_exhausted"])
+        self.assertFalse(recovery.ready(self.m))
+        self.assertNotIn("task_plan", state)
+        self.assertEqual(self.send.call_count, 3)
+        self.assertEqual([e["attempt"] for e in self.events() if e["phase"] == "planning"], [1, 2, 3])
+        self.assertEqual(self.events()[-1]["planning_issue"], "size")
+        self.assertNotIn("confidential", json.dumps(self.events()))
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_truncated_then_corrected_and_reused(self):
+        self.send.side_effect = [
+            {"done": True, "done_reason": "length", "response": "private text"},
+            {"done": True, "response": '{"tasks":[{"id":"a","instruction":"Edit file","depends_on":[]}]}'},
+        ]
+        self.assertEqual(self.poll()["planning_issue"], "truncated")
+        payload = self.send.call_args.args[1]
+        self.assertEqual(payload["format"], planner.PLAN_SCHEMA)
+        self.assertEqual(payload["options"]["num_predict"], 1536)
+        self.assertNotIn("private text", json.dumps(self.events()))
+        # No real model, execution or remote delivery in this test.
+        with patch.object(engine, "execute", return_value={"status": "no_changes"}), \
+             patch.object(engine, "current_commit", return_value="a" * 40), \
+             patch("spool.enqueue"):
+            state = self.retry()
+            self.assertEqual(state["task_plan"]["a"]["status"], "completed")
+            self.assertNotIn("planning_issue", state)
+            self.assertIn('"previous_error": "truncated"', self.send.call_args.args[1]["prompt"])
+            self.poll()
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(len([e for e in self.events() if e["phase"] == "planning"]), 2)
+
+    def test_new_cycle_after_four_legacy_incidents(self):
+        state = cp.Checkpoint(self.m)
+        state.update("retry_wait", technical_failures=4, error_type="RuntimeError", retry_after=0)
+        self.send.side_effect = TimeoutError("private message")
+        result = self.poll()
+        self.assertEqual(result["planning_issue"], "timeout")
+        self.assertEqual(result["stage"], "recovery_required")
+        self.assertEqual(result["technical_failures"], 5)
+        self.assertEqual(self.poll(), result)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertNotIn("private message", json.dumps(result))
+
+    def test_git_failure_never_shown_as_qwen(self):
+        with patch.object(engine, "initialize", side_effect=RuntimeError("private path")):
+            state = self.poll()
+        self.assertNotIn("planning_attempts", state)
+        self.send.assert_not_called()
+        self.assertNotIn("planning", [e["phase"] for e in self.events()])
+
+    def test_interrupted_final_attempt_is_resumable_only_after_preflight(self):
+        self.send.side_effect = [TimeoutError(), TimeoutError(), KeyboardInterrupt()]
+        self.retry()
+        self.retry()
+        with self.assertRaises(KeyboardInterrupt):
+            self.retry()
+        state = self.poll()
+        self.assertEqual(state["stage"], "recovery_required")
+        self.assertEqual(state["planning_issue"], "interrupted")
+        self.assertEqual(self.send.call_count, 3)
+        marker = self.root / (self.m["id"] + ".resume")
+        checkpoint = cp.Checkpoint(self.m)
+        before = checkpoint.path.read_bytes()
+        marker.write_text(hashlib.sha256(before).hexdigest())
+        with patch.object(resume, "preflight", return_value="a" * 40):
+            self.assertTrue(resume.consume(self.m, self.pending, self.target))
+        restored = cp.Checkpoint(self.m).data
+        self.assertNotIn("planning_attempts", restored)
+        self.assertFalse(restored["planning_exhausted"])
+        backup, = (self.root / "sauvegardes" / self.m["id"]).glob("*.json")
+        self.assertEqual(backup.read_bytes(), before)
+        self.assertFalse(marker.exists())
+
+    def test_stale_plan_violations_do_not_leak_content(self):
+        for response, code in [('{"tasks":[],"tasks":[]}', "format"),
+                               ('{"tasks":[{"id":"a","instruction":"git clone secret"}]}', "setup"),
+                               ('{"tasks":[{"id":"a","instruction":"code","depends_on":["x"]}]}', "dependency")]:
+            with self.assertRaisesRegex(planner.PlanningError, code):
+                planner._plan_once("example", lambda _: response, None, None)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

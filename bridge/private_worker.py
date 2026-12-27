@@ -35,21 +35,27 @@ def process_project(mission, pending, target):
         from bridge import project_node, project_runner, project_resume
         from bridge.project_checkpoint import Checkpoint
         state = Checkpoint(mission).data
-        if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES:
+        if project_recovery.requires_intervention(state):
+            # A crash during the final request can leave the reserve on disk
+            # without a corresponding failure event. Keep this pause resumable.
+            if project_recovery.planning_exhausted(state) and state.get("stage") != "recovery_required":
+                project_recovery.failure(mission, "PlanningError")
+                state = Checkpoint(mission).data
             marker = project_resume.cp.ROOT.parent / (mission_id + ".resume")
             if marker.is_file():
                 activity(mission_id, "project_preflight", mission_type)
             if not project_resume.consume(mission, pending, target):
-                activity(mission_id, "recovery_required", mission_type)
+                activity(mission_id, "recovery_required", mission_type,
+                         planning_issue=state.get("planning_issue"))
                 return
         if not project_recovery.ready(mission):
             state = Checkpoint(mission).data
             phase = (
                 "recovery_required"
-                if state.get("technical_failures", 0) >= project_recovery.MAX_FAILURES
+                if project_recovery.requires_intervention(state)
                 else "retry_wait"
             )
-            activity(mission_id, phase, mission_type)
+            activity(mission_id, phase, mission_type, planning_issue=state.get("planning_issue"))
             return
 
         activity(mission_id, "project_preflight", mission_type)
@@ -62,7 +68,7 @@ def process_project(mission, pending, target):
             project_node.ENABLED.set(True)
         if os.environ.get("LAPINOU_PROJECT_EXECUTION") != "1":
             raise PermissionError("Project execution not locally enabled")
-        from bridge.project_adapters import build_adapters, generate
+        from bridge.project_adapters import build_adapters, generate_plan
         from bridge.project_engine import execute
         from bridge.project_decomposed_engine import execute_decomposed
         from bridge.project_finalization import finalize_mission
@@ -72,6 +78,9 @@ def process_project(mission, pending, target):
 
         def progress(event):
             stage = event["stage"]
+            if stage == "planning":
+                activity(mission_id, stage, mission_type, attempt=event["attempt"])
+                return
             if stage == "task_execution":
                 summary = event["summary"]
                 current.update(task=event["task"], attempt=event["attempt"],
@@ -118,15 +127,9 @@ def process_project(mission, pending, target):
             )
 
         elif mode == "decomposed":
-            activity(
-                mission_id,
-                "planning",
-                mission_type
-            )
-
             execute_decomposed(
                 mission,
-                generate=generate,
+                generate=generate_plan,
                 adapters=adapters,
                 progress=progress
             )
@@ -158,6 +161,9 @@ def process_project(mission, pending, target):
              "function": frame.name}
             for frame in traceback.extract_tb(exc.__traceback__)[-8:]
         ]
+        from bridge.project_decomposition import PlanningError
+        if isinstance(exc, PlanningError):
+            current.update(planning_issue=str(exc))
         activity(mission_id, "project_blocked", mission_type, **current)
     if report.get("status") == "blocked":
         try:

@@ -136,6 +136,21 @@ function Format-AgentDuration($seconds){
 function Get-AgentStep($a){
     $text=$script:stepNames[[string]$a.phase]
     if(!$text){$text=([string]$a.phase).Replace('_',' ')}
+    if($a.phase -eq 'planning' -and $a.attempt -in 1,2,3){$text+=' / essai '+$a.attempt+'/3'}
+    $reason=switch([string]$a.planning_issue){
+        'timeout' {'delai Ollama depasse'}
+        'truncated' {'plan tronque'}
+        'model' {'reponse du modele incomplete'}
+        'connection' {'Ollama indisponible'}
+        'format' {'format du plan incorrect'}
+        'size' {'plan trop long ou vide'}
+        'setup' {'operation Git superflue'}
+        'chain' {'dependances non justifiees'}
+        'dependency' {'dependance invalide'}
+        'interrupted' {'planification interrompue'}
+        'budget' {'limite de planification atteinte'}
+    }
+    if($reason){$text+=' / '+$reason}
     if($a.task){$text+='  '+[char]0xB7+'  T'+[char]0xE2+'che '+$a.task+' (essai '+$a.attempt+')'}
     if($a.total -gt 0){$text+='  '+[char]0xB7+'  '+$a.completed+'/'+$a.total}
     $text
@@ -264,6 +279,7 @@ function Get-LocalMissionTrace([string]$key){
             $label=$script:stepNames[[string]$cp.finalization_report.status]
         }
         if(!$label){$label='Intervention requise'}
+        if($cp.planning_exhausted -eq $true){$label+=' / Planification '+$cp.planning_attempts+'/3'}
         if($cp.error_type -cmatch '^[A-Za-z]{1,40}Error$'){$label+=' / incident precedent '+$cp.error_type}
         $tasks=@($cp.task_plan.PSObject.Properties|Where-Object {$_.Name -cmatch '^[A-Za-z0-9_-]{1,40}$'})
         if(!$tasks.Count -or $tasks.Count -gt 24){return $label}
@@ -316,7 +332,7 @@ function Show-MissionResume {
                 $hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 $cp=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json
                 $m=[IO.File]::ReadAllText("$exchange\inbox\$key.json")|ConvertFrom-Json
-                if($cp.stage -ne 'recovery_required' -or $cp.technical_failures -lt 5 -or
+                if($cp.stage -ne 'recovery_required' -or ($cp.technical_failures -lt 5 -and $cp.planning_exhausted -ne $true) -or
                     $m.id -cne $key -or $cp.mission_id -cne $key -or $m.type -ne 'project_development_v1'){continue}
                 $items[$key]=@{Project=$m.project;Error=$cp.error_type;Hash=$hash;Count=$cp.technical_failures}
                 $null=$choices.Items.Add($key)

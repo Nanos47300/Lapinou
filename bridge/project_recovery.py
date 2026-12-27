@@ -3,6 +3,7 @@ import time
 import hashlib
 from pathlib import Path
 from .project_checkpoint import Checkpoint
+from .project_decomposition import MAX_PLANNING_ATTEMPTS
 
 MAX_FAILURES = 5
 DELAYS = (30, 60, 120, 300, 600)
@@ -19,12 +20,24 @@ def engine_revision():
     return digest.hexdigest()
 
 
+def planning_exhausted(state):
+    return ("task_plan" not in state and
+            state.get("planning_attempts", 0) >= MAX_PLANNING_ATTEMPTS)
+
+
+def requires_intervention(state):
+    return state.get("technical_failures", 0) >= MAX_FAILURES or planning_exhausted(state)
+
+
 def ready(mission):
     checkpoint = Checkpoint(mission)
     state = checkpoint.data
 
     if "final_report" in state:
         return True
+
+    if planning_exhausted(state):
+        return False
 
     if state.get("technical_failures", 0) >= MAX_FAILURES:
         revision = engine_revision()
@@ -70,7 +83,7 @@ def failure(mission, error_type, failure_frames=None):
     checkpoint = Checkpoint(mission)
 
     count = checkpoint.data.get("technical_failures", 0) + 1
-    exhausted = count >= MAX_FAILURES
+    exhausted = count >= MAX_FAILURES or planning_exhausted(checkpoint.data)
 
     delay = DELAYS[min(count - 1, len(DELAYS) - 1)]
 
@@ -85,6 +98,7 @@ def failure(mission, error_type, failure_frames=None):
         error_type=error_type,
         failure_frames=failure_frames or [],
         technical_failures=count,
+        planning_exhausted=planning_exhausted(checkpoint.data),
         retry_seconds=delay
     )
 

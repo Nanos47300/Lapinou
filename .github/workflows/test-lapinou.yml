@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [correctif-reprise-v4.12.3, developpement-autonome-v4.12.2, validation-v4.12, stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
+    branches: [correctif-planification-v4.12.3, correctif-reprise-v4.12.3, developpement-autonome-v4.12.2, validation-v4.12, stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -34,6 +34,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Echec des tests de continuite' }
           python -B tests/test_agent_activity.py
           if ($LASTEXITCODE) { throw 'Echec du suivi des agents' }
+          python -B tests/test_planning_recovery.py
+          if ($LASTEXITCODE) { throw 'Echec de la reprise de planification' }
           python -B tests/test_replan.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise du plan' }
           python -B tests/test_4122.py

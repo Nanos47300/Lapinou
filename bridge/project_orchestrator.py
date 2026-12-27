@@ -45,10 +45,15 @@ def execute_plan(
     progress=None,
     context=None
 ):
+    def planning(prompt):
+        if progress is not None:
+            progress("planning", attempt=checkpoint.data["planning_attempts"])
+        return generate(prompt)
+
     scheduler = ensure_plan(
         checkpoint,
         mission["instruction"],
-        generate,
+        planning,
         context
     )
 

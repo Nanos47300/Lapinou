@@ -3,10 +3,38 @@
 import json
 import re
 
-from .project_planner import validate_plan, MAX_TASKS
+from .project_planner import validate_plan
+from .ollama_probe import ModelResponseError
 
 
 MAX_PLANNING_ATTEMPTS = 3
+PLAN_SCHEMA = {
+    "type": "object", "required": ["tasks"], "additionalProperties": False,
+    "properties": {"tasks": {
+        "type": "array", "minItems": 1, "maxItems": 6,
+        "items": {"type": "object", "additionalProperties": False,
+                  "required": ["id", "instruction", "depends_on"],
+                  "properties": {
+                      "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"},
+                      "instruction": {"type": "string", "minLength": 1, "maxLength": 400},
+                      "depends_on": {"type": "array", "items": {"type": "string"}},
+                      "dependency_reason": {"type": "string", "maxLength": 180},
+                  }},
+    }},
+}
+
+
+class PlanningError(RuntimeError):
+    """Fixed diagnostic codes only. Never persist raw model output."""
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate key")
+        result[key] = value
+    return result
 
 
 def check_work(plan):
@@ -27,82 +55,83 @@ def check_work(plan):
             raise ValueError("Serial plan: split independent changes or explain each dependency.")
 
 
-def create_plan(instruction, generate, context=None):
-
+def _plan_once(instruction, generate, context, previous):
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError("Invalid mission instruction")
-
-    errors = []
-
-    for attempt in range(MAX_PLANNING_ATTEMPTS):
-
-        prompt = (
-            "You are a software project planner. "
-            "Decompose the mission into small executable tasks. "
-            "Preserve every original requirement and restriction. "
-            "Identify dependencies accurately. "
-            "Independent tasks must remain independent. "
-            "The isolated checkout, branch, audit, testing and integration are automatic. "
-            "Never schedule Git operations or environment setup. Prefer 2-6 focused source changes. "
-            "Group each change with its tests. Avoid overlapping source modifications. "
-            "Do not chain unrelated features. For unavoidable serial dependencies add "
-            "dependency_reason explaining the prerequisite output. "
-            "Do not execute commands or modify files. "
-            "Include verification and documentation where relevant. "
-            "Return only JSON with key tasks. "
-            "Each task contains id, instruction and depends_on. "
-            f"Maximum {MAX_TASKS} tasks.\n"
-            + json.dumps({
-                "mission": instruction,
-                "context": context or {},
-                "previous_errors": errors
-            }, ensure_ascii=False)
-        )
-
-        try:
-            raw = generate(prompt)
-
-            if not isinstance(raw, str) or len(raw) > 250000:
-                raise ValueError("Invalid planning response")
-
-            response = json.loads(raw)
-            plan = response["tasks"]
-
-            check_work(plan)
-
-            print("LAPINOU: mission decomposed:", len(plan))
-
-            return plan
-
-        except (ValueError, KeyError, TypeError) as exc:
-
-            errors.append(str(exc)[:1000])
-
-            print(
-                "LAPINOU: planning correction:",
-                attempt + 1,
-                type(exc).__name__
-            )
-
-    raise RuntimeError(
-        "Planning budget exhausted: " + "; ".join(errors)
+    prompt = (
+        "You are a software project planner. Return only JSON with key tasks. "
+        "Create 1 to 6 short tasks. Each has id, instruction and depends_on (list of IDs). "
+        "Use simple IDs like A, B. Keep instructions under 400 characters. "
+        "Preserve all requirements and restrictions. The full mission accompanies every task. "
+        "Group each source change with its tests. Keep independent work independent. "
+        "Do not schedule Git, setup, audit, testing alone or delivery. These are automatic. "
+        "For a necessary chain explain each dependency in dependency_reason. "
+        "No commands or file writes. Include documentation where required. "
+        "If a previous plan was rejected, fix the indicated problem. "
+        + json.dumps({"mission": instruction, "context": context or {},
+                      "previous_error": previous}, ensure_ascii=False)
     )
+    try:
+        raw = generate(prompt)
+    except TimeoutError:
+        raise PlanningError("timeout") from None
+    except ModelResponseError as exc:
+        reason = "truncated" if str(exc) == "Model output budget exhausted" else "model"
+        raise PlanningError(reason) from None
+    except OSError:
+        raise PlanningError("connection") from None
+    if not isinstance(raw, str) or len(raw) > 250000:
+        raise PlanningError("format")
+    try:
+        response = json.loads(raw, object_pairs_hook=_unique_pairs)
+        if not isinstance(response, dict) or set(response) != {"tasks"}:
+            raise PlanningError("format")
+        plan = response["tasks"]
+        if not isinstance(plan, list) or not 1 <= len(plan) <= 6:
+            raise PlanningError("size")
+        for task in plan:
+            if not isinstance(task, dict) or set(task) - {"id", "instruction", "depends_on", "dependency_reason"}:
+                raise PlanningError("format")
+            if len(task.get("instruction", "")) > 400 or len(task.get("dependency_reason", "")) > 180:
+                raise PlanningError("size")
+        check_work(plan)
+    except (ValueError, KeyError, TypeError) as exc:
+        reason = {"Remove Git setup tasks. The checkout already exists.": "setup",
+                  "Serial plan: split independent changes or explain each dependency.": "chain",
+                  "Circular dependency": "dependency", "Unknown dependency": "dependency"}.get(str(exc), "format")
+        raise PlanningError(reason) from None
+    return plan
+
+
+def create_plan(instruction, generate, context=None):
+    """Standalone planner. The worker uses one call per durable attempt."""
+    previous = None
+    for _ in range(MAX_PLANNING_ATTEMPTS):
+        try:
+            return _plan_once(instruction, generate, context, previous)
+        except PlanningError as exc:
+            previous = str(exc)
+    raise PlanningError(previous)
 
 
 def ensure_plan(checkpoint, instruction, generate, context=None):
-
     from .project_scheduler import Scheduler
-
-    if "task_plan" in checkpoint.data:
-
-        print("LAPINOU: saved mission plan recovered")
-
+    state = checkpoint.data
+    if "task_plan" in state:
         return Scheduler(checkpoint)
-
-    plan = create_plan(
-        instruction,
-        generate,
-        context
-    )
-
+    attempt = state.get("planning_attempts", 0)
+    if type(attempt) is not int or not 0 <= attempt < MAX_PLANNING_ATTEMPTS:
+        raise PlanningError("budget")
+    previous = state.get("planning_issue")
+    # Reserve the attempt before calling Qwen so even a process crash is bounded.
+    state["planning_attempts"] = attempt + 1
+    state["planning_issue"] = "interrupted"
+    checkpoint.save()
+    try:
+        plan = _plan_once(instruction, generate, context, previous)
+    except PlanningError as exc:
+        state["planning_issue"] = str(exc)
+        checkpoint.save()
+        raise
+    state.pop("planning_issue", None)
     return Scheduler(checkpoint, plan)
