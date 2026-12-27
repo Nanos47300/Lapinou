@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 from . import project_checkpoint as cp, project_node, project_runner
 from .project_registry import get
+from .project_decomposition import MAX_PLANNING_ATTEMPTS
 from .project_workspace import git, workspace
 from .project_integration import validate_commit
 from .ollama_probe import MODEL, request
@@ -165,9 +166,16 @@ def consume(mission, pending, target):
         state.setdefault("manual_recovery", []).append({
             "at": time.time(), "previous_failures": state["technical_failures"],
             "previous_error": state.get("error_type"), "snapshot": token})
-        if "task_plan" not in state:
+        # A V4.12.4 chain pause already spent all ordinary requests. Keep
+        # that budget and use only the new fallback after explicit approval.
+        legacy_chain = (state.get("planning_attempts") == MAX_PLANNING_ATTEMPTS
+                        and state.get("planning_issue") == "chain"
+                        and state.get("planning_exhausted") is True
+                        and not state.get("planning_fallback_used"))
+        if "task_plan" not in state and not legacy_chain:
             state.pop("planning_attempts", None)
             state.pop("planning_issue", None)
+            state.pop("planning_fallback_used", None)
         checkpoint.update("retry_wait", dispatch_mode="decomposed", integration_origin=base,
                           technical_failures=0, retry_after=0, retry_seconds=0,
                           planning_exhausted=False, manual_pause=False)

@@ -48,6 +48,11 @@ function Get-BridgePlan($base,$engine,$revision){
             # verified 4.12.2 launcher. Authenticate the exact reverse transform.
             $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
         }
+        '4e1aa6c2b0f0f91805aa0c22c967bfe0afa2ffcf' {
+            $oldLeaf='4.12.4-4e1aa6c2b0f0'
+            # The managed launcher still differs from 4.12.2 only by these literals.
+            $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
+        }
         default {throw 'Version precedente de la passerelle non reconnue.'}
     }
     $offline=$task.State -eq 'Disabled'
@@ -65,9 +70,9 @@ function Get-BridgePlan($base,$engine,$revision){
     # Preserve the local hold rules. Neither mission IDs nor credentials enter the release.
     $bytes=[IO.File]::ReadAllBytes($source)
     $verifyBytes=$bytes
-    if($boot.commit -ceq '584d1e065935b1ef9b812ebdf827d16b24e76e6b'){
+    if($boot.commit -cin '584d1e065935b1ef9b812ebdf827d16b24e76e6b','4e1aa6c2b0f0f91805aa0c22c967bfe0afa2ffcf'){
         $current=[Text.Encoding]::ASCII.GetString($bytes)
-        if(!$current.Contains($boot.commit) -or !$current.Contains($oldLeaf)){throw 'Lanceur 4.12.3 incomplet.'}
+        if(!$current.Contains($boot.commit) -or !$current.Contains($oldLeaf)){throw 'Lanceur incomplet.'}
         $original=$current.Replace($boot.commit,'9a450c1d225083f081bac7dca3404e62ee4d24a3').Replace($oldLeaf,'4.12.2-9a450c1d2250')
         $verifyBytes=[Text.Encoding]::ASCII.GetBytes($original)
         if([Text.Encoding]::ASCII.GetString($verifyBytes).Replace('9a450c1d225083f081bac7dca3404e62ee4d24a3',$boot.commit).Replace('4.12.2-9a450c1d2250',$oldLeaf) -cne $current -or [Convert]::ToBase64String($bytes) -cne [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($current))){

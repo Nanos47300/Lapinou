@@ -3,7 +3,7 @@ import time
 import hashlib
 from pathlib import Path
 from .project_checkpoint import Checkpoint
-from .project_decomposition import MAX_PLANNING_ATTEMPTS
+from .project_decomposition import MAX_PLANNING_ATTEMPTS, fallback_available
 
 MAX_FAILURES = 5
 DELAYS = (30, 60, 120, 300, 600)
@@ -22,7 +22,8 @@ def engine_revision():
 
 def planning_exhausted(state):
     return ("task_plan" not in state and
-            state.get("planning_attempts", 0) >= MAX_PLANNING_ATTEMPTS)
+            state.get("planning_attempts", 0) >= MAX_PLANNING_ATTEMPTS
+            and not fallback_available(state))
 
 
 def requires_intervention(state):
