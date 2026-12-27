@@ -81,7 +81,7 @@ def check_work(plan, *, fallback=False):
             if key not in depth:
                 depth[key] = 1 + max((level(d) for d in tasks[key]["depends_on"]), default=0)
             return depth[key]
-        requires_reasons = max(map(level, tasks)) == len(tasks)
+        requires_reasons = fallback or max(map(level, tasks)) == len(tasks)
     if requires_reasons and any(
         not _explains_dependency(t.get("dependency_reason")) for t in plan if t.get("depends_on")
     ):
@@ -100,6 +100,13 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
             "it consumes in dependency_reason, e.g. 'Imports User from A'. "
             "Never use 'do the previous task first'. "
         )
+    if previous in ("size", "size_tasks", "size_instruction", "size_reason"):
+        guidance += (
+            f"Respect the limit of {limit} tasks. "
+            "Instructions: maximum 2000 characters. "
+            "Dependency reasons: maximum 500 characters. "
+            "Group related changes without losing requirements. "
+        )
     if fallback:
         guidance += (
             "FINAL RECOVERY: start from the original mission, not the rejected order. "
@@ -113,6 +120,9 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
         f"Create 1 to {limit} short tasks. Each has id, instruction and depends_on (list of IDs). "
         "Use simple IDs like A, B. Keep instructions within 2000 characters and dependency reasons within 500 characters. "
         "Preserve all requirements and restrictions. The full mission accompanies every task. "
+        "Every task must deliver a concrete implementation, correction or integration. "
+        "Inspect existing code within each implementation task. "
+        "Do not create standalone inventory, analysis or architecture tasks. "
         "Group each source change with its tests. Keep independent work independent. "
         "Do not schedule Git, setup, audit, testing alone or delivery. These are automatic. "
         "For a necessary chain explain each dependency in dependency_reason. "
@@ -137,13 +147,21 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
         if not isinstance(response, dict) or set(response) != {"tasks"}:
             raise PlanningError("format")
         plan = response["tasks"]
-        if not isinstance(plan, list) or not 1 <= len(plan) <= limit:
-            raise PlanningError("size")
+        if not isinstance(plan, list):
+            raise PlanningError("format")
+        if not 1 <= len(plan) <= limit:
+            raise PlanningError("size_tasks")
         for task in plan:
             if not isinstance(task, dict) or set(task) - {"id", "instruction", "depends_on", "dependency_reason"}:
                 raise PlanningError("format")
-            if len(task.get("instruction", "")) > 2000 or len(task.get("dependency_reason", "")) > 500:
-                raise PlanningError("size")
+            if not isinstance(task.get("instruction"), str):
+                raise PlanningError("format")
+            if not isinstance(task.get("dependency_reason", ""), str):
+                raise PlanningError("format")
+            if len(task["instruction"]) > 2000:
+                raise PlanningError("size_instruction")
+            if len(task.get("dependency_reason", "")) > 500:
+                raise PlanningError("size_reason")
         check_work(plan, fallback=fallback)
     except (ValueError, KeyError, TypeError) as exc:
         reason = {"Remove Git setup tasks. The checkout already exists.": "setup",

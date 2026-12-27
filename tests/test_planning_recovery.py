@@ -93,7 +93,7 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(plan[1]["depends_on"], ["0"])
 
     def test_fallback_does_not_bypass_validation(self):
-        for bad, code in [(self.serial(9, "API"), "size"), (self.serial(2), "chain"),
+        for bad, code in [(self.serial(9, "API"), "size_tasks"), (self.serial(2), "chain"),
                           (self.serial(2, "API"), "dependency"),
                           (self.serial(3, "API"), "dependency"),
                           (self.serial(1), "dependency"), (self.serial(1), "setup")]:
@@ -202,7 +202,7 @@ class PlanningRecovery(unittest.TestCase):
         for attempt in range(1, 4):
             state = self.retry()
             self.assertEqual(state["planning_attempts"], attempt)
-            self.assertEqual(state["planning_issue"], "size")
+            self.assertEqual(state["planning_issue"], "size_tasks")
             self.assertEqual(self.send.call_count, attempt)
             self.assertEqual(self.poll(), state)
         self.assertEqual(state["stage"], "recovery_required")
@@ -211,7 +211,7 @@ class PlanningRecovery(unittest.TestCase):
         self.assertNotIn("task_plan", state)
         self.assertEqual(self.send.call_count, 3)
         self.assertEqual([e["attempt"] for e in self.events() if e["phase"] == "planning"], [1, 2, 3])
-        self.assertEqual(self.events()[-1]["planning_issue"], "size")
+        self.assertEqual(self.events()[-1]["planning_issue"], "size_tasks")
         self.assertNotIn("confidential", json.dumps(self.events()))
         self.assertFalse(self.pending.exists())
         self.assertFalse(self.target.exists())
