@@ -1,8 +1,5 @@
 name: Publier Lapinou
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/publier-lapinou.yml]
   workflow_dispatch:
     inputs:
       validated_commit:
@@ -15,30 +12,14 @@ concurrency:
   group: publication-lapinou
   cancel-in-progress: false
 jobs:
-  controle-version:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.validated_commit == github.sha) || (github.event_name == 'push' && github.event.before == '584d1e065935b1ef9b812ebdf827d16b24e76e6b' && github.event.head_commit.message == 'Publier Lapinou V4.12.4 - validation 721656a2f4e61ad4e0f29f718d21201ad036eba8'))
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Verifier le candidat approuve et son contenu exact
-        if: github.event_name == 'push'
-        shell: bash
-        run: |
-          set -eu
-          test "$(git rev-parse HEAD^)" = '721656a2f4e61ad4e0f29f718d21201ad036eba8'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publier-lapinou.yml'
   tests-windows:
-    needs: controle-version
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.validated_commit == github.sha) || (github.event_name == 'push' && github.event.before == '584d1e065935b1ef9b812ebdf827d16b24e76e6b' && github.event.head_commit.message == 'Publier Lapinou V4.12.4 - validation 721656a2f4e61ad4e0f29f718d21201ad036eba8'))
+    if: github.ref == 'refs/heads/main' && inputs.validated_commit == github.sha
     uses: ./.github/workflows/test-lapinou.yml
     permissions:
       contents: read
   release:
     needs: tests-windows
-    if: success() && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.validated_commit == github.sha) || (github.event_name == 'push' && github.event.before == '584d1e065935b1ef9b812ebdf827d16b24e76e6b' && github.event.head_commit.message == 'Publier Lapinou V4.12.4 - validation 721656a2f4e61ad4e0f29f718d21201ad036eba8'))
+    if: github.ref == 'refs/heads/main' && success() && inputs.validated_commit == github.sha
     permissions:
       contents: write
       id-token: write
