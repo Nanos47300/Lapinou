@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [correctif-planification-v4.12.5, correctif-planification-v4.12.3, correctif-reprise-v4.12.3, developpement-autonome-v4.12.2, validation-v4.12, stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
+    branches: [correctif-planification-v4.12.6, correctif-planification-v4.12.3, correctif-reprise-v4.12.3, developpement-autonome-v4.12.2, validation-v4.12, stabilisation-v4.7, lapinou-v3.7, lapinou-v3.7.1, lapinou-v3.8, lapinou-v3.9, lapinou-v4.0, lapinou-v4.1, lapinou-v4.2, lapinou-v4.3, lapinou-v4.4, lapinou-v4.5, lapinou-v4.5.1, lapinou-v4.5.2, lapinou-v4.6]
   pull_request:
     paths:
       - 'installateurs/**'
@@ -36,41 +36,43 @@ jobs:
           if ($LASTEXITCODE) { throw 'Echec du suivi des agents' }
           python -B tests/test_planning_recovery.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise de planification' }
+          python -B -m unittest discover -s tests -p test_planning_limits.py
+          if ($LASTEXITCODE) { throw 'Echec des limites de planification' }
           python -B tests/test_replan.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise du plan' }
           python -B tests/test_4122.py
-          if ($LASTEXITCODE) { throw 'Echec des tests 4.12.5' }
+          if ($LASTEXITCODE) { throw 'Echec des tests 4.12.6' }
           & .\tests\LocalChat.ps1
           & .\tests\AgentDesk.ps1
           & .\tests\BridgeUpdate.ps1
           python -B tests/Validation412.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise' }
-      - name: Installation, interface, reparation et retour automatique V4.12.5
+      - name: Installation, interface, reparation et retour automatique V4.12.6
         shell: powershell
         run: |
           $bundle = & .\build\Construire-Distribution.ps1
           Expand-Archive -LiteralPath $bundle -DestinationPath dist -Force
           & .\dist\Valider-412.ps1 -Simulation
-          Expand-Archive -LiteralPath dist\Lapinou-V4.12.5-Moteur.zip -DestinationPath verification
+          Expand-Archive -LiteralPath dist\Lapinou-V4.12.6-Moteur.zip -DestinationPath verification
           $null = New-Item -ItemType Directory -Path verification\tests
           Copy-Item dist\Validation412.py verification\tests
           Copy-Item tests\Verifier-Lapinou.cmd verification
           py -3.12 -I -B verification\tests\Validation412.py
           if ($LASTEXITCODE) { throw 'Echec de la simulation autonome' }
-          & .\tests\Windows47.ps1 -Installer 'dist\Lapinou-V4.12.5-Installation.ps1'
+          & .\tests\Windows47.ps1 -Installer 'dist\Lapinou-V4.12.6-Installation.ps1'
       - name: Conserver la version candidate pour revue
-        if: github.event_name == 'push' && github.ref == 'refs/heads/correctif-planification-v4.12.5'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/correctif-planification-v4.12.6'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Lapinou-V4.12.5-Candidat
-          path: dist/Lapinou-V4.12.5-Complete.zip
+          name: Lapinou-V4.12.6-Candidat
+          path: dist/Lapinou-V4.12.6-Complete.zip
           if-no-files-found: error
           retention-days: 14
       - name: Conserver le kit de validation sans installateur
         if: github.event_name == 'push' && github.ref == 'refs/heads/developpement-autonome-v4.12.3'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Lapinou-V4.12.5-Verification
+          name: Lapinou-V4.12.6-Verification
           path: verification/
           if-no-files-found: error
           retention-days: 14

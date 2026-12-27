@@ -1,4 +1,4 @@
-# Lapinou V4.12.5 — validation avant publication
+# Lapinou V4.12.6 — validation avant publication
 
 ## Essai avant publication
 
@@ -18,7 +18,7 @@ Huit heures est une proposition pour un essai de nuit. Chaque cycle se termine a
 
 ## Installation et mise en service
 
-Après publication officielle, depuis une version 4.12 à 4.12.4 avec lanceur reconnu, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.5, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.5-Installation.ps1 vérifie le contenu sans installer.
+Après publication officielle, depuis une version 4.12 à 4.12.5 avec lanceur reconnu, ouvrir **Mise à jour Lapinou → Centre de mises à jour → Rechercher / installer**. Confirmer le téléchargement de la version 4.12.6, puis son installation. Le centre vérifie l'empreinte et la provenance GitHub avant de lancer l'installateur. Le paramètre -CheckOnly de Lapinou-V4.12.6-Installation.ps1 vérifie le contenu sans installer.
 
 L'installateur dépose le nouveau moteur à côté du précédent. Pour une passerelle gérée et active, il vérifie le lanceur local, sauvegarde la tâche planifiée et attend une période d'inactivité. Il bascule le moteur après redémarrage de l'interface, puis vérifie le premier cycle avant de permettre la réception des missions. Une mission active ou un rapport en attente empêche la bascule. En cas d'échec du premier cycle, il rétablit l'action précédente et demande le redémarrage de la passerelle. Les missions en pause restent en pause. L'installation ne crée pas de tâche planifiée et n'active aucune autorisation de livraison supplémentaire.
 

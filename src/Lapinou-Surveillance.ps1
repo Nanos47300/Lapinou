@@ -145,6 +145,9 @@ function Get-AgentStep($a){
         'connection' {'Ollama indisponible'}
         'format' {'format du plan incorrect'}
         'size' {'plan trop long ou vide'}
+        'size_tasks' {'nombre de taches hors limites'}
+        'size_instruction' {'instruction trop longue'}
+        'size_reason' {'justification trop longue'}
         'setup' {'operation Git superflue'}
         'chain' {'dependances non justifiees'}
         'dependency' {'dependance invalide'}
@@ -532,7 +535,7 @@ function Open-LapinouDashboard {
     if($script:dashboard -and !$script:dashboard.IsDisposed){$script:dashboard.Show();$script:dashboard.WindowState='Normal';$script:dashboard.Activate();return}
     Import-MonitorProjects
     $script:dashboard=New-Object Windows.Forms.Form
-    $script:dashboard.Text='Lapinou V4.12.5 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
+    $script:dashboard.Text='Lapinou V4.12.6 - Surveillance des projets et agents';$script:dashboard.ClientSize=[Drawing.Size]::new(1000,710)
     $script:dashboard.StartPosition='CenterScreen';$script:dashboard.FormBorderStyle='FixedDialog';$script:dashboard.MaximizeBox=$false
     $script:dashboard.BackColor=[Drawing.Color]::FromArgb(24,27,34);$script:dashboard.ForeColor=[Drawing.Color]::White
     $heading=New-Object Windows.Forms.Label;$heading.SetBounds(18,12,960,34);$heading.Text='SURVEILLANCE MULTIPROJET';$heading.Font=[Drawing.Font]::new('Segoe UI',20);$heading.ForeColor=[Drawing.Color]::Orange;$script:dashboard.Controls.Add($heading)
