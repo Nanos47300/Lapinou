@@ -14,17 +14,22 @@ def generate_review(prompt):
     return generate(prompt, output_format=REVIEW_SCHEMA)
 
 
-def generate_plan(prompt):
-    from .project_decomposition import PLAN_SCHEMA
-    return generate(prompt, output_format=PLAN_SCHEMA)
+def generate_plan(prompt, *, fallback=False):
+    from .project_decomposition import PLAN_SCHEMA, FALLBACK_SCHEMA
+    schema = FALLBACK_SCHEMA if fallback else PLAN_SCHEMA
+    return generate(prompt, output_format=schema)
+
+
+generate_plan.with_plan_schema = generate_plan
 
 
 def generate(prompt, *, output_format="json"):
-    from .project_decomposition import PLAN_SCHEMA
+    from .project_decomposition import PLAN_SCHEMA, FALLBACK_SCHEMA
+    planning = output_format is PLAN_SCHEMA or output_format is FALLBACK_SCHEMA
     if len(prompt) > 100000:
         raise ValueError("Model context exceeds configured limit")
 
-    for limit in ((4096,) if output_format is PLAN_SCHEMA else (4096, 8192)):
+    for limit in ((4096,) if planning else (4096, 8192)):
         result = request("/api/generate", {
             "model": MODEL,
             "prompt": prompt,
@@ -34,7 +39,7 @@ def generate(prompt, *, output_format="json"):
                 "num_ctx": next((n for n in (8192, 16384, 24576)
                                  if len(prompt.encode("utf-8")) + limit + 512 <= n), 32768),
                 "num_predict": limit,
-                "temperature": 0 if output_format in (REVIEW_SCHEMA, PLAN_SCHEMA) else 0.1
+                "temperature": 0 if planning or output_format == REVIEW_SCHEMA else 0.1
             }
         })
 

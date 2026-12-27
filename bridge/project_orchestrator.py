@@ -46,13 +46,18 @@ def execute_plan(
     progress=None,
     context=None
 ):
-    def planning(prompt):
+    def planning(prompt, *, fallback=False):
         check_pause(mission["id"])
         if progress is not None:
             state = checkpoint.data
             progress("planning", attempt=state["planning_attempts"] + int(
                 state.get("planning_fallback_used", False)))
+        structured = getattr(generate, "with_plan_schema", None)
+        if callable(structured):
+            return structured(prompt, fallback=fallback)
         return generate(prompt)
+
+    planning.with_plan_schema = planning
 
     scheduler = ensure_plan(
         checkpoint,

@@ -176,6 +176,7 @@ def consume(mission, pending, target):
             state.pop("planning_attempts", None)
             state.pop("planning_issue", None)
             state.pop("planning_fallback_used", None)
+            state.pop("planning_candidate", None)
         checkpoint.update("retry_wait", dispatch_mode="decomposed", integration_origin=base,
                           technical_failures=0, retry_after=0, retry_seconds=0,
                           planning_exhausted=False, manual_pause=False)

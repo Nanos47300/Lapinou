@@ -93,7 +93,7 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(plan[1]["depends_on"], ["0"])
 
     def test_fallback_does_not_bypass_validation(self):
-        for bad, code in [(self.serial(9, "API"), "size_tasks"), (self.serial(2), "chain"),
+        for bad, code in [(self.serial(9, "API"), "size_tasks"), 
                           (self.serial(2, "API"), "dependency"),
                           (self.serial(3, "API"), "dependency"),
                           (self.serial(1), "dependency"), (self.serial(1), "setup")]:
@@ -137,7 +137,9 @@ class PlanningRecovery(unittest.TestCase):
 
     def test_failed_fallback_remains_bounded(self):
         self.exhaust_chain()
-        self.send.return_value = self.reply(self.serial(2, "do the previous task first"))
+        bad = self.serial(2, "do the previous task first")
+        bad[1]["instruction"] = "X" * 2000
+        self.send.return_value = self.reply(bad)
         state = self.retry()
         self.assertEqual(state["stage"], "recovery_required")
         self.assertTrue(state["planning_exhausted"])
@@ -146,6 +148,37 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(self.poll(), state)
         self.assertEqual(self.send.call_count, 4)
         self.assertNotIn("confidential", json.dumps(self.events()))
+
+    def test_worker_compacts_serial_plan_once(self):
+        self.exhaust_chain()
+        original = self.serial(4)
+        self.send.return_value = self.reply(original)
+
+        with patch.object(engine, "execute", return_value={"status": "no_changes"}) as run, \
+             patch.object(engine, "current_commit", return_value="a" * 40), \
+             patch("spool.enqueue"):
+
+            state = self.retry()
+
+            self.assertTrue(state["planning_fallback_used"])
+            self.assertNotIn("planning_issue", state)
+            self.assertEqual(len(state["task_plan"]), 1)
+
+            task = state["task_plan"]["COMPACT"]
+            self.assertEqual(task["status"], "completed")
+            self.assertEqual(task["depends_on"], [])
+
+            for item in original:
+                self.assertIn(item["instruction"], task["instruction"])
+
+            self.assertEqual(run.call_count, 1)
+            self.poll()
+            self.assertEqual(run.call_count, 1)
+
+        self.assertEqual(self.send.call_count, 4)
+        payload = self.send.call_args.args[1]
+        self.assertEqual(payload["format"], planner.FALLBACK_SCHEMA)
+        self.assertEqual(payload["options"]["num_predict"], 4096)
 
     def test_interrupted_fallback_never_replayed(self):
         self.exhaust_chain()

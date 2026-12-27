@@ -2,6 +2,7 @@
 
 import json
 import re
+from copy import deepcopy
 
 from .project_planner import validate_plan
 from .ollama_probe import ModelResponseError
@@ -24,8 +25,12 @@ PLAN_SCHEMA = {
 }
 
 
+FALLBACK_SCHEMA = deepcopy(PLAN_SCHEMA)
+FALLBACK_SCHEMA["properties"]["tasks"]["maxItems"] = 4
+
+
 class PlanningError(RuntimeError):
-    """Fixed diagnostic codes only. Never persist raw model output."""
+    """Fixed diagnostic codes. Never expose raw model output in errors."""
 
 
 def _unique_pairs(pairs):
@@ -88,7 +93,55 @@ def check_work(plan, *, fallback=False):
         raise ValueError("Serial plan: split independent changes or explain each dependency.")
 
 
-def _plan_once(instruction, generate, context, previous, *, fallback=False):
+def compact_serial_plan(plan):
+    """Merge a fully serial plan without inventing dependencies."""
+    try:
+        check_work(plan)
+    except ValueError as exc:
+        if not str(exc).startswith("Serial plan:"):
+            raise
+
+    tasks = validate_plan(plan)
+    ordered = []
+    remaining = set(tasks)
+
+    while remaining:
+        ready = [
+            key for key in remaining
+            if all(d in ordered for d in tasks[key]["depends_on"])
+        ]
+
+        if len(ready) != 1:
+            raise ValueError("Not a fully serial plan")
+
+        key = ready[0]
+        ordered.append(key)
+        remaining.remove(key)
+
+    instruction = (
+        "Complete these related steps in order, preserving all "
+        "original mission requirements and restrictions. "
+        "Automatic audit, repair, testing and delivery remain mandatory. "
+        + "\\n".join(
+            f"{i + 1}. {tasks[key]['instruction']}"
+            for i, key in enumerate(ordered)
+        )
+    )
+
+    if len(instruction) > 2000:
+        raise ValueError("Compact task too large")
+
+    result = [{
+        "id": "COMPACT",
+        "instruction": instruction,
+        "depends_on": []
+    }]
+
+    check_work(result, fallback=True)
+    return result
+
+
+def _plan_once(instruction, generate, context, previous, *, fallback=False, recovery=None):
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError("Invalid mission instruction")
     limit = 4 if fallback else 12
@@ -107,9 +160,21 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
             "Dependency reasons: maximum 500 characters. "
             "Group related changes without losing requirements. "
         )
+    if previous == "chain" and recovery and recovery.get("candidate"):
+        guidance += (
+            "Repair the rejected candidate below. "
+            "Preserve implementation requirements and real dependencies. "
+            "Merge artificial sequential steps into coherent packages. "
+            "Do not invent dependency reasons or remove necessary work. "
+            "Rejected candidate: "
+            + json.dumps(recovery["candidate"], ensure_ascii=False)
+            + " "
+        )
     if fallback:
         guidance += (
-            "FINAL RECOVERY: start from the original mission, not the rejected order. "
+            "FINAL RECOVERY: maximum four tasks. "
+            "Use the rejected candidate only as a requirements checklist. "
+            "Never reproduce its task structure. "
             "Group tightly coupled changes and their tests into 1 to 4 coherent tasks. "
             "Keep every requirement and restriction. Use [] for independent tasks. "
             "Keep real dependencies and explain them, including in short chains. "
@@ -144,7 +209,11 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
                       "previous_error": previous}, ensure_ascii=False)
     )
     try:
-        raw = generate(prompt)
+        structured = getattr(generate, "with_plan_schema", None)
+        if callable(structured):
+            raw = structured(prompt, fallback=fallback)
+        else:
+            raw = generate(prompt)
     except TimeoutError:
         raise PlanningError("timeout") from None
     except ModelResponseError as exc:
@@ -174,7 +243,22 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
                 raise PlanningError("size_instruction")
             if len(task.get("dependency_reason", "")) > 500:
                 raise PlanningError("size_reason")
-        check_work(plan, fallback=fallback)
+        try:
+            check_work(plan, fallback=fallback)
+        except ValueError as exc:
+            if str(exc).startswith("Serial plan:"):
+                if recovery is not None:
+                    recovery["candidate"] = plan
+
+                if fallback:
+                    try:
+                        compacted = compact_serial_plan(plan)
+                    except ValueError:
+                        pass
+                    else:
+                        print("LAPINOU: deterministic planning recovery")
+                        return compacted
+            raise
     except (ValueError, KeyError, TypeError) as exc:
         reason = {"Remove Git setup tasks. The checkout already exists.": "setup",
                   "Serial plan: split independent changes or explain each dependency.": "chain",
@@ -186,13 +270,14 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
 def create_plan(instruction, generate, context=None):
     """Standalone planner. The worker uses one call per durable attempt."""
     previous = None
+    recovery = {}
     for _ in range(MAX_PLANNING_ATTEMPTS):
         try:
-            return _plan_once(instruction, generate, context, previous)
+            return _plan_once(instruction, generate, context, previous, recovery=recovery)
         except PlanningError as exc:
             previous = str(exc)
     if previous == "chain":
-        return _plan_once(instruction, generate, context, previous, fallback=True)
+        return _plan_once(instruction, generate, context, previous, fallback=True, recovery=recovery)
     raise PlanningError(previous)
 
 
@@ -220,6 +305,9 @@ def ensure_plan(checkpoint, instruction, generate, context=None):
             or state.get("planning_fallback_used")):
         raise PlanningError("budget")
     previous = state.get("planning_issue")
+    recovery = {}
+    if previous == "chain" and state.get("planning_candidate"):
+        recovery["candidate"] = state["planning_candidate"]
     # Reserve the attempt before calling Qwen so even a process crash is bounded.
     if fallback:
         state["planning_fallback_used"] = True
@@ -228,10 +316,15 @@ def ensure_plan(checkpoint, instruction, generate, context=None):
     state["planning_issue"] = "interrupted"
     checkpoint.save()
     try:
-        plan = _plan_once(instruction, generate, context, previous, fallback=fallback)
+        plan = _plan_once(instruction, generate, context, previous, fallback=fallback, recovery=recovery)
     except PlanningError as exc:
         state["planning_issue"] = str(exc)
+        if str(exc) == "chain" and recovery.get("candidate"):
+            state["planning_candidate"] = recovery["candidate"]
+        else:
+            state.pop("planning_candidate", None)
         checkpoint.save()
         raise
     state.pop("planning_issue", None)
+    state.pop("planning_candidate", None)
     return Scheduler(checkpoint, plan)
