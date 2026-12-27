@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Moteur Python 3.12 et reprise isolee
         shell: powershell
         run: |
@@ -38,6 +39,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Echec de la reprise de planification' }
           python -B -m unittest discover -s tests -p test_planning_limits.py
           if ($LASTEXITCODE) { throw 'Echec des limites de planification' }
+          python -B tests/test_bridge_compatibility.py
+          if ($LASTEXITCODE) { throw 'Echec de la compatibilite des passerelles' }
           python -B tests/test_replan.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise du plan' }
           python -B tests/test_4122.py
