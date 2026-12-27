@@ -1,4 +1,4 @@
-﻿"""Automatic mission decomposition."""
+"""Automatic mission decomposition."""
 
 import json
 import re
@@ -11,14 +11,14 @@ MAX_PLANNING_ATTEMPTS = 3
 PLAN_SCHEMA = {
     "type": "object", "required": ["tasks"], "additionalProperties": False,
     "properties": {"tasks": {
-        "type": "array", "minItems": 1, "maxItems": 6,
+        "type": "array", "minItems": 1, "maxItems": 12,
         "items": {"type": "object", "additionalProperties": False,
                   "required": ["id", "instruction", "depends_on"],
                   "properties": {
                       "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"},
-                      "instruction": {"type": "string", "minLength": 1, "maxLength": 400},
+                      "instruction": {"type": "string", "minLength": 1, "maxLength": 2000},
                       "depends_on": {"type": "array", "items": {"type": "string"}},
-                      "dependency_reason": {"type": "string", "maxLength": 180},
+                      "dependency_reason": {"type": "string", "maxLength": 500},
                   }},
     }},
 }
@@ -91,7 +91,7 @@ def check_work(plan, *, fallback=False):
 def _plan_once(instruction, generate, context, previous, *, fallback=False):
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError("Invalid mission instruction")
-    limit = 4 if fallback else 6
+    limit = 8 if fallback else 12
     guidance = ""
     if previous == "chain":
         guidance = (
@@ -103,7 +103,7 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
     if fallback:
         guidance += (
             "FINAL RECOVERY: start from the original mission, not the rejected order. "
-            "Group tightly coupled changes and their tests into 1 to 4 coherent tasks. "
+            "Group tightly coupled changes and their tests into 1 to 8 coherent tasks. "
             "Keep every requirement and restriction. Use [] for independent tasks. "
             "Keep real dependencies and explain them, including in short chains. "
             "Do not split into preliminary setup, implementation, and test-only steps. "
@@ -111,7 +111,7 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
     prompt = (
         "You are a software project planner. Return only JSON with key tasks. "
         f"Create 1 to {limit} short tasks. Each has id, instruction and depends_on (list of IDs). "
-        "Use simple IDs like A, B. Keep instructions under 400 characters. "
+        "Use simple IDs like A, B. Keep instructions within 2000 characters and dependency reasons within 500 characters. "
         "Preserve all requirements and restrictions. The full mission accompanies every task. "
         "Group each source change with its tests. Keep independent work independent. "
         "Do not schedule Git, setup, audit, testing alone or delivery. These are automatic. "
@@ -142,7 +142,7 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False):
         for task in plan:
             if not isinstance(task, dict) or set(task) - {"id", "instruction", "depends_on", "dependency_reason"}:
                 raise PlanningError("format")
-            if len(task.get("instruction", "")) > 400 or len(task.get("dependency_reason", "")) > 180:
+            if len(task.get("instruction", "")) > 2000 or len(task.get("dependency_reason", "")) > 500:
                 raise PlanningError("size")
         check_work(plan, fallback=fallback)
     except (ValueError, KeyError, TypeError) as exc:

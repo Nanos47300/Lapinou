@@ -24,7 +24,7 @@ def generate(prompt, *, output_format="json"):
     if len(prompt) > 100000:
         raise ValueError("Model context exceeds configured limit")
 
-    for limit in ((1536,) if output_format is PLAN_SCHEMA else (4096, 8192)):
+    for limit in ((4096,) if output_format is PLAN_SCHEMA else (4096, 8192)):
         result = request("/api/generate", {
             "model": MODEL,
             "prompt": prompt,

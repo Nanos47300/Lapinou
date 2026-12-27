@@ -93,7 +93,7 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(plan[1]["depends_on"], ["0"])
 
     def test_fallback_does_not_bypass_validation(self):
-        for bad, code in [(self.serial(5, "API"), "size"), (self.serial(2), "chain"),
+        for bad, code in [(self.serial(9, "API"), "size"), (self.serial(2), "chain"),
                           (self.serial(2, "API"), "dependency"),
                           (self.serial(3, "API"), "dependency"),
                           (self.serial(1), "dependency"), (self.serial(1), "setup")]:
@@ -224,7 +224,7 @@ class PlanningRecovery(unittest.TestCase):
         self.assertEqual(self.poll()["planning_issue"], "truncated")
         payload = self.send.call_args.args[1]
         self.assertEqual(payload["format"], planner.PLAN_SCHEMA)
-        self.assertEqual(payload["options"]["num_predict"], 1536)
+        self.assertEqual(payload["options"]["num_predict"], 4096)
         self.assertNotIn("private text", json.dumps(self.events()))
         # No real model, execution or remote delivery in this test.
         with patch.object(engine, "execute", return_value={"status": "no_changes"}), \
