@@ -142,26 +142,8 @@ function Start-UI([bool]$verify){
     }finally{$ready.Dispose()}
 }
 function Trim-Managed {
-    $keep=0
-    foreach($d in @(Get-ChildItem -LiteralPath $backups -Directory | Sort-Object Name -Descending)){
-        if($d.Name -notmatch '^Valide-\d{17}-[a-f0-9]{8}$' -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
-        $manifest=Join-Path $d.FullName 'verified.json'
-        if(!(Test-Path -LiteralPath $manifest)){continue}
-        $map=Get-Content -LiteralPath $manifest -Raw|ConvertFrom-Json
-        $entries=@(Get-ChildItem -LiteralPath $d.FullName -Force)
-        if($entries.Count -ne 1+$map.PSObject.Properties.Name.Count){continue}
-        $valid=$true
-        foreach($f in $entries){
-            if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Name -notin ($managed+@('verified.json'))){$valid=$false;break}
-            if($f.Name -ne 'verified.json' -and (Digest $f.FullName) -ne $map.($f.Name)){$valid=$false;break}
-        }
-        if(!$valid){continue}
-        $keep++
-        if($keep -gt 3){
-            foreach($f in $entries){[IO.File]::Delete($f.FullName)}
-            [IO.Directory]::Delete($d.FullName)
-        }
-    }
+    # Verified installer backups are retained or archived by Entretien.ps1.
+    # Never delete them in the installer's legacy trimming path.
     $cache=Join-Path $root 'MisesAJour'
     Check-Path $cache
     if(Test-Path -LiteralPath $cache){
@@ -172,6 +154,7 @@ function Trim-Managed {
     }
 }
 # @@BRIDGE_UPDATE@@
+# @@RETENTION@@
 $install=Enter-Lock 'LapinouInstallation47'
 $bridgeLock=$bridgePlan=$null
 $ui=$panel=$null
@@ -268,6 +251,10 @@ try {
         }elseif(!$hashes.Count){[IO.Directory]::Delete($backup)}
         else{Rename-Item -LiteralPath $backup -NewName ('Recuperation-'+[IO.Path]::GetFileName($backup))}
         Trim-Managed
+        if($bridgePlan -and !$Repair -and !$env:LAPINOU_TEST_ID){
+            $tidy=Invoke-LapinouRetention -Root $root -BridgePlan $bridgePlan -Engine $script:installedEngine -Revision $script:installedRevision
+            if($tidy){Report ("Rangement valide : "+$tidy.archived_count+" dossiers archives ; aucune suppression.")}
+        }
     }catch{Report ('Maintenance : '+$_.Exception.Message)}
     Write-Output 'Interface V4.12.8 redemarree.'
     if($bridgePlan.Offline){Write-Output 'Passerelle preparee. Elle reste desactivee.'}elseif($bridgePlan){Write-Output 'Passerelle mise a jour. Premier cycle confirme.'}

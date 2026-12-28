@@ -52,6 +52,7 @@ jobs:
           & .\tests\LocalChat.ps1
           & .\tests\AgentDesk.ps1
           & .\tests\BridgeUpdate.ps1
+          & .\tests\Entretien.ps1
           python -B tests/Validation412.py
           if ($LASTEXITCODE) { throw 'Echec de la reprise' }
       - name: Installation, interface, reparation et retour automatique V4.12.8

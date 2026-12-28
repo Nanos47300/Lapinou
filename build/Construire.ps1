@@ -27,7 +27,11 @@ $sha=[Security.Cryptography.SHA256]::Create()
 try{$hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($data))).Replace('-','')}finally{$sha.Dispose()}
 $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Installer.ps1')).Replace("`r`n","`n")
 $bridgeUpdate=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Passerelle.ps1')).Replace("`r`n","`n")
-$scriptText=$template.Replace('# @@BRIDGE_UPDATE@@',$bridgeUpdate).Replace('@@BUNDLE@@',$data).Replace('@@SHA256@@',$hash)
+$retention=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Entretien.ps1')).Replace("`r`n","`n")
+if (!$template.Contains('# @@BRIDGE_UPDATE@@') -or !$template.Contains('# @@RETENTION@@')) {
+    throw 'Marqueurs de distribution absents.'
+}
+$scriptText=$template.Replace('# @@BRIDGE_UPDATE@@',$bridgeUpdate).Replace('# @@RETENTION@@',$retention).Replace('@@BUNDLE@@',$data).Replace('@@SHA256@@',$hash)
 $null=New-Item -ItemType Directory -Force -Path $Destination
 $file=Join-Path (Resolve-Path $Destination).Path 'Lapinou-V4.12.8-Installation.ps1'
 [IO.File]::WriteAllText($file,$scriptText,[Text.UTF8Encoding]::new($true))
