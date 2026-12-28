@@ -202,7 +202,7 @@ function Invoke-LapinouRetention {
             [IO.File]::WriteAllText($tmp,($result | ConvertTo-Json -Depth 4),
                 [Text.UTF8Encoding]::new($false))
             if (Test-Path -LiteralPath $statusFile) {
-                [IO.File]::Replace($tmp,$statusFile,$null)
+                [IO.File]::Replace($tmp,$statusFile,[Management.Automation.Language.NullString]::Value)
             } else {
                 [IO.File]::Move($tmp,$statusFile)
             }
