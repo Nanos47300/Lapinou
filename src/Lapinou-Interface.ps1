@@ -948,6 +948,32 @@ $item.Add_Click({
     Invoke-Item -LiteralPath $path
 })
 
+$item = $updateMenu.Items.Add("Etat du rangement")
+$item.Add_Click({
+    $file=Join-Path $env:LOCALAPPDATA 'Lapinou\entretien.json'
+    try {
+        if(!(Test-Path -LiteralPath $file -PathType Leaf)){
+            $message="Aucun rangement automatique enregistre."
+        }else{
+            $s=Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json
+            $message=("Dernier rangement : {0}`nMoteur actif : {1}`nSecours : {2}`n" +
+                "Moteurs archives : {3}`nBascules archivees : {4}`n" +
+                "Sauvegardes archivees : {5}`nSuppression : {6}`nArchives : {7}") -f
+                $s.timestamp,$s.active_engine,$s.recovery_engine,$s.archived_versions,$s.archived_switches,$s.archived_backups,$s.deleted_count,$s.archive
+        }
+        [void][Windows.Forms.MessageBox]::Show($message,'Lapinou - Rangement')
+    }catch{
+        [void][Windows.Forms.MessageBox]::Show('Rapport de rangement illisible. Consulter entretien.json.','Lapinou - Rangement')
+    }
+})
+
+$item = $updateMenu.Items.Add("Ouvrir les archives")
+$item.Add_Click({
+    $path=Join-Path $env:LOCALAPPDATA 'Lapinou\Archives'
+    if(Test-Path -LiteralPath $path -PathType Container){Invoke-Item -LiteralPath $path}
+    else{[void][Windows.Forms.MessageBox]::Show('Pas encore d archives automatiques.','Lapinou - Rangement')}
+})
+
 $item = $updateMenu.Items.Add("Ouvrir le dossier Lapinou")
 
 $item.Add_Click({
