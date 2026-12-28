@@ -79,6 +79,28 @@ def check_work(plan, *, fallback=False):
     setup = r"^(?:git (?:clone|checkout|init|fetch|switch)\b|(?:create|prepare|initialize|set up|clone|checkout|check out|cr[eé]er|cloner|initialiser|pr[eé]parer)\b.{0,60}\b(?:repo(?:sitory)?|worktree|branch|branche|d[eé]p[oô]t)\b)"
     if any(re.match(setup, task["instruction"].strip(), re.I) for task in plan):
         raise ValueError("Remove Git setup tasks. The checkout already exists.")
+    # Inspection is mandatory, but cannot be a standalone deliverable in
+    # a code-development plan. Otherwise Louis audits an empty diff and
+    # blocks implementation tasks that depend on the inspection.
+    inspection = re.compile(
+        r"^(?:read|inspect|review|analyse|analyze|examine|audit|"
+        r"lire|inspecter|examiner|analyser|auditer)\b", re.I
+    )
+    implementation = re.compile(
+        r"\b(?:implement|code|create|add|edit|fix|correct|modify|update|"
+        r"integrate|document|test|develop|build|repair|"
+        r"implémenter|coder|créer|ajouter|modifier|corriger|"
+        r"intégrer|documenter|tester|développer|réparer)\b", re.I
+    )
+    if len(plan) > 1 and any(
+        inspection.search(task["instruction"].strip())
+        and not implementation.search(task["instruction"])
+        for task in plan
+    ):
+        raise ValueError(
+            "Read-only preliminary tasks must be part of implementation tasks."
+        )
+
     requires_reasons = fallback
     if len(plan) >= 5:
         depth = {}
@@ -98,7 +120,9 @@ def compact_serial_plan(plan):
     try:
         check_work(plan)
     except ValueError as exc:
-        if not str(exc).startswith("Serial plan:"):
+        if not str(exc).startswith(
+            ("Serial plan:", "Read-only preliminary tasks")
+        ):
             raise
 
     tasks = validate_plan(plan)
@@ -146,6 +170,12 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False, reco
         raise ValueError("Invalid mission instruction")
     limit = 4 if fallback else 12
     guidance = ""
+    if previous == "inspection":
+        guidance = (
+            "The previous plan contained a standalone inspection task. "
+            "Merge that inspection into an implementation task, including "
+            "the relevant code change and regression tests. "
+        )
     if previous == "chain":
         guidance = (
             "The last plan was a serial chain with missing or vague dependency reasons. "
@@ -246,11 +276,13 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False, reco
         try:
             check_work(plan, fallback=fallback)
         except ValueError as exc:
-            if str(exc).startswith("Serial plan:"):
+            if str(exc).startswith(("Serial plan:", "Read-only preliminary tasks")):
                 if recovery is not None:
                     recovery["candidate"] = plan
 
-                if fallback:
+                # Safely fold a purely serial inspection chain into a
+                # single implementation package, without losing any step.
+                if fallback or str(exc).startswith("Read-only preliminary tasks"):
                     try:
                         compacted = compact_serial_plan(plan)
                     except ValueError:
@@ -262,6 +294,7 @@ def _plan_once(instruction, generate, context, previous, *, fallback=False, reco
     except (ValueError, KeyError, TypeError) as exc:
         reason = {"Remove Git setup tasks. The checkout already exists.": "setup",
                   "Serial plan: split independent changes or explain each dependency.": "chain",
+                  "Read-only preliminary tasks must be part of implementation tasks.": "inspection",
                   "Circular dependency": "dependency", "Unknown dependency": "dependency"}.get(str(exc), "format")
         raise PlanningError(reason) from None
     return plan
@@ -276,7 +309,7 @@ def create_plan(instruction, generate, context=None):
             return _plan_once(instruction, generate, context, previous, recovery=recovery)
         except PlanningError as exc:
             previous = str(exc)
-    if previous == "chain":
+    if previous in {"chain", "inspection"}:
         return _plan_once(instruction, generate, context, previous, fallback=True, recovery=recovery)
     raise PlanningError(previous)
 
@@ -286,7 +319,7 @@ def fallback_available(state):
     return ("task_plan" not in state
             and type(state.get("planning_attempts")) is int
             and state["planning_attempts"] == MAX_PLANNING_ATTEMPTS
-            and state.get("planning_issue") == "chain"
+            and state.get("planning_issue") in {"chain", "inspection"}
             and not state.get("planning_fallback_used")
             and not state.get("planning_exhausted")
             and state.get("stage") != "recovery_required"
@@ -306,7 +339,7 @@ def ensure_plan(checkpoint, instruction, generate, context=None):
         raise PlanningError("budget")
     previous = state.get("planning_issue")
     recovery = {}
-    if previous == "chain" and state.get("planning_candidate"):
+    if previous in {"chain", "inspection"} and state.get("planning_candidate"):
         recovery["candidate"] = state["planning_candidate"]
     # Reserve the attempt before calling Qwen so even a process crash is bounded.
     if fallback:
