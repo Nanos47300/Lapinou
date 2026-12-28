@@ -164,6 +164,66 @@ class Candidate(unittest.TestCase):
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["summary"]["completed"], 1)
 
+    def test_inspection_is_folded_into_implementation(self):
+        plan = [
+            dict(id="A", instruction="Read and inspect existing permissions",
+                 depends_on=[]),
+            dict(id="B", instruction="Implement atomic creation and security checks",
+                 depends_on=["A"]),
+            dict(id="C", instruction="Add regression tests for invalid assignments",
+                 depends_on=["B"]),
+        ]
+        result = create_plan("Implement atomic creation",
+                             lambda _: json.dumps(dict(tasks=plan)))
+        self.assertEqual(len(result), 1)
+        self.assertIn("Read and inspect", result[0]["instruction"])
+        self.assertIn("Implement atomic", result[0]["instruction"])
+        self.assertIn("Add regression tests", result[0]["instruction"])
+
+    def test_independent_inspection_triggers_replanning(self):
+        invalid = [
+            dict(id="A", instruction="Inspect current module", depends_on=[]),
+            dict(id="B", instruction="Implement permission checks", depends_on=[]),
+        ]
+        valid = [dict(id="A", instruction="Implement permission checks and inspect code",
+                      depends_on=[])]
+        prompts = []
+        plans = iter([invalid, valid])
+        def generate(prompt):
+            prompts.append(prompt)
+            return json.dumps(dict(tasks=next(plans)))
+        result = create_plan("Implement secure permissions", generate)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("standalone inspection task", prompts[1])
+        self.assertEqual(result[0]["instruction"], valid[0]["instruction"])
+
+    def test_ollama_timeout_preserves_running_task_and_dependencies(self):
+        from bridge.project_orchestrator import execute_plan
+        mission = dict(self.mission, type="project_development_v1")
+        plan = [
+            dict(id="A", instruction="Implement service", depends_on=[]),
+            dict(id="B", instruction="Add regression tests", depends_on=["A"]),
+        ]
+        def generation(_):
+            return json.dumps(dict(tasks=plan))
+        def timeout(_):
+            raise TimeoutError("local model stalled")
+        with self.assertRaises(TimeoutError):
+            execute_plan(self.c, mission, generation, timeout)
+        state = self.c.data["task_plan"]
+        self.assertEqual(state["A"]["status"], "running")
+        self.assertEqual(state["A"]["attempts"], 1)
+        self.assertEqual(state["B"]["status"], "pending")
+        completed = []
+        def execute(task):
+            completed.append(task["id"])
+            return dict(status="no_changes")
+        report = execute_plan(self.c, mission, generation, execute)
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["summary"]["completed"], 2)
+        self.assertEqual(self.c.data["task_plan"]["A"]["attempts"], 1)
+        self.assertEqual(len(completed), 2)
+
     def test_tap(self):
         report = "# tests 68\n# pass 68\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n"
         self.assertTrue(node.test_result(0, report, 68)[0])

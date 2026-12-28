@@ -134,6 +134,13 @@ def execute_plan(
             scheduler.fail(identifier, diagnostic(exc), retryable=False)
             continue
 
+        except TimeoutError:
+            # A local model timeout is an infrastructure incident, not proof
+            # that this task failed. Keep its persisted "running" state and
+            # let the mission-level recovery apply bounded retry/backoff.
+            # On the next poll the scheduler resumes the same task.
+            raise
+
         except (OSError, subprocess.SubprocessError) as exc:
 
             scheduler.fail(
