@@ -65,6 +65,12 @@ function Get-BridgePlan($base,$engine,$revision){
             $oldLeaf='4.12.7-3238365130db'
             $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
         }
+        'bebbf726cf47c06611b91a4ab352490c894fba9f' {
+            $oldLeaf='4.12.8-bebbf726cf47'
+            # The 4.12.8 managed launcher uses the verified 4.12.2 template
+            # with only the commit and the engine directory substituted.
+            $expectedBoot='8BC14EF94284BE5C545B98DED5B7FDBD6DBBB10B65ED9D0A039D2CE07B559B9F'
+        }
         default {throw 'Version precedente de la passerelle non reconnue.'}
     }
     $offline=$task.State -eq 'Disabled'
@@ -82,7 +88,7 @@ function Get-BridgePlan($base,$engine,$revision){
     # Preserve the local hold rules. Neither mission IDs nor credentials enter the release.
     $bytes=[IO.File]::ReadAllBytes($source)
     $verifyBytes=$bytes
-    if($boot.commit -cin '584d1e065935b1ef9b812ebdf827d16b24e76e6b','4e1aa6c2b0f0f91805aa0c22c967bfe0afa2ffcf','d81046f3d2174f3fda342b0032149851131bb21a','88d60dfa358df7072c95539dcd31fc17d2717163','3238365130db01d623caf9e64b7cd2e0f0e5e894'){
+    if($boot.commit -cin '584d1e065935b1ef9b812ebdf827d16b24e76e6b','4e1aa6c2b0f0f91805aa0c22c967bfe0afa2ffcf','d81046f3d2174f3fda342b0032149851131bb21a','88d60dfa358df7072c95539dcd31fc17d2717163','3238365130db01d623caf9e64b7cd2e0f0e5e894','bebbf726cf47c06611b91a4ab352490c894fba9f'){
         $current=[Text.Encoding]::ASCII.GetString($bytes)
         if(!$current.Contains($boot.commit) -or !$current.Contains($oldLeaf)){throw 'Lanceur incomplet.'}
         $original=$current.Replace($boot.commit,'9a450c1d225083f081bac7dca3404e62ee4d24a3').Replace($oldLeaf,'4.12.2-9a450c1d2250')
